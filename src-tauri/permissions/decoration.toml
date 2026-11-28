@@ -1,0 +1,13 @@
+# src-tauri/permissions/decoration.toml
+[[permission]]
+identifier = "decoration"
+description = "Разрешает команды для окна-ручки (decorations)"
+commands.allow = [
+    "decoration_minimize",
+    "decoration_toggle_maximize",
+    "decoration_close",
+    "decoration_start_move",
+    "decoration_start_resize",
+    "decoration_state",
+    "set_program_window_bounds"
+]

@@ -272,6 +272,189 @@ fn get_program_window(app: &AppHandle, label: &str) -> Result<WebviewWindow, Str
         .ok_or_else(|| format!("Program window {label} is no longer open"))
 }
 
+// ============================================================
+// Decoration system
+// ============================================================
+
+const DECORATION_HEIGHT: f64 = 24.0;
+const DECORATION_Y_OFFSET: f64 = 1.0 - DECORATION_HEIGHT;
+
+fn decoration_label(main: &str) -> String {
+    format!("decoration-{main}")
+}
+
+fn build_decoration_window(app: &AppHandle, main_label: &str) -> Result<WebviewWindow, String> {
+    let main = app
+        .get_webview_window(main_label)
+        .ok_or_else(|| format!("Main window {main_label} not found"))?;
+
+    let title = main
+        .title()
+        .map_err(|e| format!("Could not read main window title: {e}"))?;
+
+    let icon = app
+        .try_state::<ProgramWindowIcons>()
+        .and_then(|s| s.0.lock().ok().and_then(|g| g.get(main_label).cloned()));
+
+    let scale_factor = main.scale_factor().map_err(|e| e.to_string())?;
+    let position = main
+        .outer_position()
+        .map_err(|e| e.to_string())?
+        .to_logical::<f64>(scale_factor);
+    let size = main
+        .outer_size()
+        .map_err(|e| e.to_string())?
+        .to_logical::<f64>(scale_factor);
+
+    let label = decoration_label(main_label);
+
+    let bootstrap = format!(
+        "window.__OMNI_DECORATION__ = {{mainLabel: {}, title: {}, icon: {}}};",
+        serde_json::to_string(main_label).map_err(|e| e.to_string())?,
+        serde_json::to_string(&title).map_err(|e| e.to_string())?,
+        serde_json::to_string(&icon).map_err(|e| e.to_string())?,
+    );
+
+    let theme_settings = current_theme_settings(app)?;
+    let chrome = window_chrome_initialization_script(&theme_settings, "shell")?;
+
+    let decoration = WebviewWindowBuilder::new(
+        app,
+        label,
+        WebviewUrl::App(PathBuf::from("decoration.html")),
+    )
+    .title(&title)
+    .position(position.x, position.y + DECORATION_Y_OFFSET)
+    .inner_size(size.width, DECORATION_HEIGHT)
+    .decorations(false)
+    .resizable(false)
+    .minimizable(false)
+    .maximizable(false)
+    .skip_taskbar(true)
+    .transparent(true)
+    .shadow(false)
+    .focused(false)
+    .visible(false)
+    .parent(&main)
+    .map_err(|e| format!("Could not attach decoration to {main_label}: {e}"))?
+    .initialization_script(format!("{chrome}{bootstrap}"))
+    .effects(window_backdrop_effects())
+    .build()
+    .map_err(|e| format!("Could not create decoration for {main_label}: {e}"))?;
+
+    // Клик по ручке не должен красть фокус у главного окна:
+    // как только ручка получила фокус — сразу возвращаем его главному.
+    {
+        let app = app.clone();
+        let main_label = main_label.to_string();
+        decoration.on_window_event(move |event| {
+            if let WindowEvent::Focused(true) = event {
+                if let Some(main_win) = app.get_webview_window(&main_label) {
+                    let _ = main_win.set_focus();
+                }
+            }
+        });
+    }
+
+    decoration
+        .show()
+        .map_err(|e| format!("Could not show decoration for {main_label}: {e}"))?;
+    Ok(decoration)
+}
+
+fn sync_decoration_bounds(app: &AppHandle, main_label: &str) -> Result<(), String> {
+    let Some(decoration) = app.get_webview_window(&decoration_label(main_label)) else {
+        return Ok(());
+    };
+    let Some(main) = app.get_webview_window(main_label) else {
+        return Ok(());
+    };
+
+    if main.is_minimized().unwrap_or(false) {
+        let _ = decoration.hide();
+        return Ok(());
+    }
+
+    let scale_factor = main.scale_factor().map_err(|e| e.to_string())?;
+    let position = main
+        .outer_position()
+        .map_err(|e| e.to_string())?
+        .to_logical::<f64>(scale_factor);
+    let size = main
+        .outer_size()
+        .map_err(|e| e.to_string())?
+        .to_logical::<f64>(scale_factor);
+
+    decoration
+        .set_position(tauri::Position::Logical(tauri::LogicalPosition::new(
+            position.x,
+            position.y + DECORATION_Y_OFFSET,
+        )))
+        .map_err(|e| e.to_string())?;
+    decoration
+        .set_size(tauri::Size::Logical(tauri::LogicalSize::new(
+            size.width,
+            DECORATION_HEIGHT,
+        )))
+        .map_err(|e| e.to_string())?;
+
+    if !decoration.is_visible().unwrap_or(false) {
+        let _ = decoration.show();
+    }
+    Ok(())
+}
+
+fn close_decoration(app: &AppHandle, main_label: &str) {
+    if let Some(w) = app.get_webview_window(&decoration_label(main_label)) {
+        let _ = w.close();
+    }
+}
+
+// --- команды, которые вызывает decoration.html ---
+
+#[tauri::command]
+pub(crate) fn decoration_minimize(app: AppHandle, main_label: String) -> Result<(), String> {
+    manage_program_window(app, main_label, "minimize".to_string())
+}
+
+#[tauri::command]
+pub(crate) fn decoration_toggle_maximize(app: AppHandle, main_label: String) -> Result<(), String> {
+    manage_program_window(app, main_label, "maximize".to_string())
+}
+
+#[tauri::command]
+pub(crate) fn decoration_close(app: AppHandle, main_label: String) -> Result<(), String> {
+    manage_program_window(app, main_label, "close".to_string())
+}
+
+#[tauri::command]
+pub(crate) async fn decoration_start_move(
+    app: AppHandle,
+    main_label: String,
+) -> Result<Value, String> {
+    prepare_program_window_drag(app, main_label, "move".to_string(), None).await
+}
+
+#[tauri::command]
+pub(crate) async fn decoration_start_resize(
+    app: AppHandle,
+    main_label: String,
+    direction: String,
+) -> Result<Value, String> {
+    prepare_program_window_drag(app, main_label, "resize".to_string(), Some(direction)).await
+}
+
+#[tauri::command]
+pub(crate) fn decoration_state(app: AppHandle, main_label: String) -> Result<Value, String> {
+    let window = get_program_window(&app, &main_label)?;
+    Ok(json!({
+        "title": window.title().map_err(|e| e.to_string())?,
+        "maximized": window.is_maximized().map_err(|e| e.to_string())?,
+        "minimized": window.is_minimized().map_err(|e| e.to_string())?,
+        "focused": window.is_focused().map_err(|e| e.to_string())?,
+    }))
+}
+
 #[tauri::command]
 pub(crate) async fn prepare_program_window_drag(
     app: AppHandle,
@@ -609,6 +792,11 @@ pub(crate) async fn open_program(
         .and_then(Value::as_str)
         .ok_or_else(|| "Program launch data has no program type".to_string())?;
 
+    // Ручку-декорацию вешаем только на обычные окна.
+    // power-menu — оверлей, extension_popup — попап, их не декорируем.
+    let need_decoration =
+        !(kind == "componentapp" && name == "power-menu") && kind != "extension_popup";
+
     let (label, builder) = if kind == "componentapp" {
         let app_path = result
             .get("appPath")
@@ -671,7 +859,7 @@ pub(crate) async fn open_program(
             format!("program-{window_id}")
         };
         let theme_settings = current_theme_settings(&app)?;
-        let target = if kind == "extension_popup" {
+        let target = if is_extension_popup {
             "extensions"
         } else {
             "webapps"
@@ -700,6 +888,7 @@ pub(crate) async fn open_program(
     let window = builder
         .build()
         .map_err(|error| format!("Could not open {label}: {error}"))?;
+
     if let Some(icon) = icon {
         app.state::<ProgramWindowIcons>()
             .0
@@ -707,20 +896,45 @@ pub(crate) async fn open_program(
             .map_err(|_| "Program window icon state is unavailable".to_string())?
             .insert(label.clone(), icon);
     }
+
+    // Открываем окно-ручку поверх главного (если нужно)
+    if need_decoration {
+        if let Err(error) = build_decoration_window(&app, &label) {
+            eprintln!("[decoration] could not create decoration for {label}: {error}");
+        }
+    }
+
     let app_handle = app.clone();
     let window_label = label.clone();
-    window.on_window_event(move |event| {
-        if matches!(event, WindowEvent::Destroyed) {
+    let has_decoration = need_decoration;
+    window.on_window_event(move |event| match event {
+        WindowEvent::Destroyed => {
             if let Some(icons) = app_handle.try_state::<ProgramWindowIcons>() {
                 if let Ok(mut icons) = icons.0.lock() {
                     icons.remove(&window_label);
                 }
             }
-        }
-        if matches!(event, WindowEvent::Destroyed | WindowEvent::Focused(_)) {
+            if has_decoration {
+                close_decoration(&app_handle, &window_label);
+            }
             let _ = app_handle.emit("managed-windows-changed", ());
         }
+        WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
+            if has_decoration {
+                if let Err(error) = sync_decoration_bounds(&app_handle, &window_label) {
+                    eprintln!("[decoration] sync failed for {window_label}: {error}");
+                }
+            }
+        }
+        WindowEvent::Focused(_) => {
+            if has_decoration {
+                let _ = sync_decoration_bounds(&app_handle, &window_label);
+            }
+            let _ = app_handle.emit("managed-windows-changed", ());
+        }
+        _ => {}
     });
+
     app.emit("managed-windows-changed", ())
         .map_err(|error| format!("Could not notify the workspace: {error}"))?;
     Ok(())

@@ -5,6 +5,6 @@
   "remote": {
     "urls": ["http://*", "https://*"]
   },
-  "windows": ["program-[0-9]*", "program-popup-[0-9]*"],
+  "windows": ["program-[0-9]*", "program-popup-[0-9]*", "decoration-*"],
   "permissions": ["extension-storage"]
 }

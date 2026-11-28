@@ -47,7 +47,12 @@ use crate::{
         close_overview, get_program_window_settings, list_program_windows, manage_program_window,
         open_overview, open_program, open_program_devtools, open_window_settings,
         prepare_program_window_drag, reload_program_window, set_program_window_bounds,
-        set_program_window_layer, toggle_overview,
+        set_program_window_layer, toggle_overview, decoration_minimize,
+        decoration_toggle_maximize,
+        decoration_close,
+        decoration_start_move,
+        decoration_start_resize,
+        decoration_state,
     },
     workspace::{
         configure_workspace_windows, set_controls_cross_mode, start_native_workspace_window_setup,
@@ -181,7 +186,13 @@ pub fn run() {
             get_program_window_settings,
             set_program_window_layer,
             reload_program_window,
-            open_program_devtools
+            open_program_devtools,
+            decoration_minimize,
+            decoration_toggle_maximize,
+            decoration_close,
+            decoration_start_move,
+            decoration_start_resize,
+            decoration_state,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
