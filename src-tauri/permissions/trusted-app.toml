@@ -17,6 +17,7 @@ commands.allow = [
   "list_program_windows",
   "manage_program_window",
   "set_program_window_bounds",
+  "prepare_native_window_drag",
   "prepare_program_window_drag",
   "open_window_settings",
   "get_program_window_settings",

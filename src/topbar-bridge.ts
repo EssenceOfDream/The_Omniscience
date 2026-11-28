@@ -232,10 +232,10 @@ async function dispatch(channel: string, payload: Record<string, unknown> = {}) 
       const id = getWindowLabel(payload);
       if (!id) throw new Error('A window id is required');
       if (payload.kind === 'native') {
-        return nodeRequest('prepare-native-window-drag', {
+        return invoke('prepare_native_window_drag', {
           id,
           mode: payload.mode,
-          direction: payload.direction,
+          direction: payload.direction ?? null,
         });
       }
       return invoke('prepare_program_window_drag', {

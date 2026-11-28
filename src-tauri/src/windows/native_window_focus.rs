@@ -10,7 +10,7 @@ use windows::Win32::{
     },
 };
 
-pub(super) fn focus_window(window: HWND) -> bool {
+pub(crate) fn focus_window(window: HWND) -> bool {
     let foreground = unsafe { GetForegroundWindow() };
     if foreground == window {
         return true;

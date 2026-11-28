@@ -44,7 +44,8 @@ use crate::{
     windows::{
         close_overview, get_program_window_settings, list_program_windows, manage_program_window,
         open_overview, open_program, open_program_devtools, open_window_settings,
-        prepare_program_window_drag, reload_program_window, set_program_window_bounds,
+        prepare_native_window_drag, prepare_program_window_drag, reload_program_window,
+        set_program_window_bounds,
         set_program_window_layer, toggle_overview, decoration_minimize,
         decoration_toggle_maximize,
         decoration_close,
@@ -179,6 +180,7 @@ pub fn run() {
             list_program_windows,
             manage_program_window,
             set_program_window_bounds,
+            prepare_native_window_drag,
             prepare_program_window_drag,
             open_window_settings,
             get_program_window_settings,

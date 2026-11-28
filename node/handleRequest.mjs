@@ -6,7 +6,6 @@ import getNativeAppLaunchTarget from './getNativeAppLaunchTarget.mjs';
 import invokeComponentappIpc from './invokeComponentappIpc.mjs';
 import listHiddenWindows from './listHiddenWindows.mjs';
 import listNativeWindows from './listNativeWindows.mjs';
-import prepareNativeWindowDrag from './prepareNativeWindowDrag.mjs';
 import setDesktopClipboard from './setDesktopClipboard.mjs';
 import getDesktopClipboard from './getDesktopClipboard.mjs';
 import pasteDesktopClipboard from './pasteDesktopClipboard.mjs';
@@ -68,9 +67,6 @@ export default async function (request, context) {
   }
   if (request?.method === 'list-native-windows') {
     return listNativeWindows(context);
-  }
-  if (request?.method === 'prepare-native-window-drag') {
-    return prepareNativeWindowDrag(request.payload, context);
   }
   if (request?.method === 'copy-files' || request?.method === 'cut-files') {
     return setDesktopClipboard(

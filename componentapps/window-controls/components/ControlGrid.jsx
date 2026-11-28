@@ -53,10 +53,13 @@ function callNative(channel, payload) {
   }
 
   if (typeof a.invoke === 'function') {
-    return a.invoke(channel, payload).catch(() => ({
-      ok: false,
-      abort: channel === 'native-window:prepare-drag',
-    }));
+    return a.invoke(channel, payload).catch((error) => {
+      console.error(`[window-controls] ${channel} failed:`, error);
+      return {
+        ok: false,
+        abort: channel === 'native-window:prepare-drag',
+      };
+    });
   }
   if (typeof a.send === 'function') { a.send(channel, payload); return Promise.resolve({ ok: true }); }
   return Promise.resolve({ ok: false });
@@ -198,6 +201,9 @@ export default function ControlGrid({ activeWindow, crossMode, onToggleMode, onO
       if (!d || d !== session) return;   // сессия уже завершена (быстрый клик)
       if (!res || !res.ok) {
         if (res?.abort) {
+          console.warn(
+            `[window-controls] ${mode} drag aborted for window ${aw.id}: ${res.abortReason || 'unknown reason'}`,
+          );
           dragRef.current = null;
           document.removeEventListener('mousemove', onMove);
           document.removeEventListener('mouseup', onUp);

@@ -1,4 +1,3 @@
-mod focus_window;
 mod manage_window;
 mod perform_window_action;
 mod validate_window_action;

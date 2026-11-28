@@ -34,6 +34,9 @@ mod fullscreen_monitor_bounds;
 #[cfg(target_os = "windows")]
 mod monitor_bounds;
 #[cfg(target_os = "windows")]
+pub(crate) mod native_window_focus;
+mod native_window_drag;
+#[cfg(target_os = "windows")]
 mod panel_dock;
 #[cfg(target_os = "windows")]
 mod primary_taskbar_height;
@@ -44,6 +47,7 @@ mod shell_window_layer;
 
 #[cfg(target_os = "windows")]
 pub(crate) use explorer_fullscreen::is_foreground_fullscreen_on_taskbar_monitor;
+pub(crate) use native_window_drag::prepare_native_window_drag;
 #[cfg(target_os = "windows")]
 pub(crate) use panel_dock::{release_panel_work_area, reserve_panel_work_area, reset_panel_docks};
 #[cfg(target_os = "windows")]
@@ -779,7 +783,7 @@ pub(crate) fn prepare_program_window_drag(
             return Err(format!("The {label} window has an invalid handle"));
         }
         return program_window_drag::prepare(
-            &window,
+            Some(&window),
             hwnd,
             &mode,
             direction.as_deref().unwrap_or(""),

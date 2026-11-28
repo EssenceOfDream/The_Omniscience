@@ -5,7 +5,7 @@ use windows::Win32::{
     },
 };
 
-use super::focus_window::focus_window;
+use crate::windows::native_window_focus::focus_window;
 
 pub(super) fn perform_window_action(hwnd: isize, action: &str, maximize: bool) -> bool {
     let window = HWND(hwnd as *mut _);

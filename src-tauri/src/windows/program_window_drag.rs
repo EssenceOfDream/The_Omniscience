@@ -32,14 +32,18 @@ use self::{
 };
 
 pub(super) fn prepare(
-    window: &WebviewWindow,
+    window: Option<&WebviewWindow>,
     hwnd: usize,
     mode: &str,
     direction: &str,
 ) -> Result<Value, String> {
     let native_window = HWND(hwnd as *mut _);
     if !unsafe { IsWindow(Some(native_window)) }.as_bool() {
-        return Ok(json!({ "ok": false, "abort": true }));
+        return Ok(json!({
+            "ok": false,
+            "abort": true,
+            "abortReason": "invalid-window"
+        }));
     }
 
     {
@@ -48,38 +52,54 @@ pub(super) fn prepare(
             .lock()
             .map_err(|_| "Active window drag state is unavailable".to_string())?;
         if active.contains(&hwnd) {
-            return Ok(json!({ "ok": false, "abort": true }));
+            return Ok(json!({
+                "ok": false,
+                "abort": true,
+                "abortReason": "drag-already-active"
+            }));
         }
     }
 
-    if window
-        .is_minimized()
-        .map_err(|error| format!("Could not inspect the window before dragging: {error}"))?
-    {
+    if let Some(window) = window {
+        if window
+            .is_minimized()
+            .map_err(|error| format!("Could not inspect the window before dragging: {error}"))?
+        {
+            window.unminimize().map_err(|error| {
+                format!("Could not restore the window before dragging: {error}")
+            })?;
+        }
+        if !window
+            .is_visible()
+            .map_err(|error| format!("Could not inspect the window before dragging: {error}"))?
+        {
+            window
+                .show()
+                .map_err(|error| format!("Could not show the window before dragging: {error}"))?;
+        }
         window
-            .unminimize()
-            .map_err(|error| format!("Could not restore the window before dragging: {error}"))?;
+            .set_focus()
+            .map_err(|error| format!("Could not focus the window before dragging: {error}"))?;
+    } else {
+        let _ = super::native_window_focus::focus_window(native_window);
     }
-    if !window
-        .is_visible()
-        .map_err(|error| format!("Could not inspect the window before dragging: {error}"))?
-    {
-        window
-            .show()
-            .map_err(|error| format!("Could not show the window before dragging: {error}"))?;
-    }
-    window
-        .set_focus()
-        .map_err(|error| format!("Could not focus the window before dragging: {error}"))?;
 
     let mut rect = RECT::default();
     if unsafe { GetWindowRect(native_window, &mut rect) }.is_err() {
-        return Ok(json!({ "ok": false, "abort": true }));
+        return Ok(json!({
+            "ok": false,
+            "abort": true,
+            "abortReason": "bounds-unavailable"
+        }));
     }
     let width = rect.right - rect.left;
     let height = rect.bottom - rect.top;
     if width <= 0 || height <= 0 {
-        return Ok(json!({ "ok": false, "abort": true }));
+        return Ok(json!({
+            "ok": false,
+            "abort": true,
+            "abortReason": "invalid-bounds"
+        }));
     }
     let initial = DragBounds {
         x: rect.left,
@@ -90,11 +110,19 @@ pub(super) fn prepare(
 
     let (cursor_x, cursor_y) = cursor_position(initial, mode, direction);
     if unsafe { SetCursorPos(cursor_x, cursor_y) }.is_err() {
-        return Ok(json!({ "ok": false, "abort": true }));
+        return Ok(json!({
+            "ok": false,
+            "abort": true,
+            "abortReason": "cursor-position-failed"
+        }));
     }
     let mut cursor = POINT::default();
     if unsafe { GetCursorPos(&mut cursor) }.is_err() {
-        return Ok(json!({ "ok": false, "abort": true }));
+        return Ok(json!({
+            "ok": false,
+            "abort": true,
+            "abortReason": "cursor-position-unavailable"
+        }));
     }
 
     let dpi = unsafe { GetDpiForWindow(native_window) };
@@ -109,7 +137,11 @@ pub(super) fn prepare(
             .lock()
             .map_err(|_| "Active window drag state is unavailable".to_string())?;
         if !active.insert(hwnd) {
-            return Ok(json!({ "ok": false, "abort": true }));
+            return Ok(json!({
+                "ok": false,
+                "abort": true,
+                "abortReason": "drag-already-active"
+            }));
         }
     }
 
