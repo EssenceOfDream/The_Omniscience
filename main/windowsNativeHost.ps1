@@ -518,13 +518,6 @@ while ($null -ne ($line = $reader.ReadLine())) {
                     [long]$request.hwnd, [int]$request.x, [int]$request.y,
                     [int]$request.width, [int]$request.height)
             }
-            'dock' {
-                [OmniWin32]::SetDock(
-                    [long]$request.hwnd, [int]$request.x, [int]$request.y,
-                    [int]$request.width, [int]$request.height, [string]$request.edge)
-            }
-            'dock-reset'  { [OmniWin32]::ResetDock([long]$request.hwnd) }
-            'dock-remove' { [OmniWin32]::RemoveDock([long]$request.hwnd) }
             'suspend' { [OmniWin32]::SuspendComputer() }
             'elevate' {
                 if ($PipeName) { throw 'elevation_not_available_from_helper' }
@@ -547,5 +540,3 @@ if ($PipeName) {
     $reader.Dispose()
     $pipe.Dispose()
 }
-
-[OmniWin32]::ResetAllDockReservations() | Out-Null

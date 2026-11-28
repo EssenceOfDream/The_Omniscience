@@ -8,8 +8,6 @@ import listHiddenWindows from './listHiddenWindows.mjs';
 import listNativeWindows from './listNativeWindows.mjs';
 import prepareNativeWindowDrag from './prepareNativeWindowDrag.mjs';
 import setShellWindowLayer from './setShellWindowLayer.mjs';
-import setShellPanelDock from './setShellPanelDock.mjs';
-import removeShellPanelDock from './removeShellPanelDock.mjs';
 import setDesktopClipboard from './setDesktopClipboard.mjs';
 import getDesktopClipboard from './getDesktopClipboard.mjs';
 import pasteDesktopClipboard from './pasteDesktopClipboard.mjs';
@@ -108,12 +106,6 @@ export default async function (request, context) {
   }
   if (request?.method === 'set-shell-window-layer') {
     return setShellWindowLayer(request.payload, context);
-  }
-  if (request?.method === 'set-shell-panel-dock') {
-    return setShellPanelDock(request.payload, context);
-  }
-  if (request?.method === 'remove-shell-panel-dock') {
-    return removeShellPanelDock(request.payload, context);
   }
   if (request?.method === 'copy-files' || request?.method === 'cut-files') {
     return setDesktopClipboard(

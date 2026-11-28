@@ -106,16 +106,10 @@ public static class OmniWin32
     private const int VK_LBUTTON = 0x01;
     private const uint WM_QUIT = 0x0012;
     private const uint PM_NOREMOVE = 0x0000;
-    private const uint ABM_NEW = 0x00000000;
-    private const uint ABM_REMOVE = 0x00000001;
-    private const uint ABM_QUERYPOS = 0x00000002;
-    private const uint ABM_SETPOS = 0x00000003;
     private const uint ABE_TOP = 1;
     private const uint ABE_LEFT = 0;
     private const uint ABE_RIGHT = 2;
     private const uint ABE_BOTTOM = 3;
-    private const uint SPI_SETWORKAREA = 0x002F;
-    private const uint SPI_GETWORKAREA = 0x0030;
     private const uint SPI_SETDESKWALLPAPER = 0x0014;
     private const uint SPI_GETDESKWALLPAPER = 0x0073;
     private const uint SPIF_UPDATEINIFILE = 0x0001;
@@ -123,8 +117,6 @@ public static class OmniWin32
     private const uint SWP_NOACTIVATE = 0x0010;
     private const int WCA_ACCENT_POLICY = 19;
     private const int ACCENT_ENABLE_BLURBEHIND = 3;
-    private const int WM_APP = 0x8000;
-    private static readonly HashSet<IntPtr> AppBars = new HashSet<IntPtr>();
     private static readonly Dictionary<IntPtr, RECT> AppBarRectangles = new Dictionary<IntPtr, RECT>();
     private static readonly Dictionary<IntPtr, uint> AppBarEdges = new Dictionary<IntPtr, uint>();
     private static readonly object AppBarSync = new object();
@@ -142,9 +134,6 @@ public static class OmniWin32
     private static bool OriginalWallpaperRegistryValueExists;
     private static string OriginalWallpaperRegistryValue;
     private static RegistryValueKind OriginalWallpaperRegistryValueKind;
-    private static RECT OriginalWorkArea;
-    private static bool HasOriginalWorkArea;
-    private static bool WorkAreaReserved;
     private static Thread PanelWindowGuardThread;
     private static uint PanelWindowGuardThreadId;
     private static IntPtr PanelWindowLocationHook;
@@ -182,16 +171,6 @@ public static class OmniWin32
         public readonly List<IntPtr> DesktopViews = new List<IntPtr>();
         public bool HasTaskbar;
         public bool HasDesktop;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct APPBARDATA {
-        public int cbSize;
-        public IntPtr hWnd;
-        public uint uCallbackMessage;
-        public uint uEdge;
-        public RECT rc;
-        public IntPtr lParam;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -305,10 +284,6 @@ public static class OmniWin32
     private static extern uint GetDpiForWindow(IntPtr hwnd);
     [DllImport("shell32.dll", CharSet = CharSet.Unicode, SetLastError = true, EntryPoint = "ShellExecuteW")]
     private static extern IntPtr ShellExecute(IntPtr hwnd, string operation, string file, string parameters, string directory, int showCommand);
-    [DllImport("shell32.dll")]
-    private static extern UIntPtr SHAppBarMessage(uint message, ref APPBARDATA data);
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern bool SystemParametersInfo(uint action, uint parameter, ref RECT value, uint flags);
     [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "SystemParametersInfoW", SetLastError = true)]
     private static extern bool SystemParametersInfo(uint action, uint parameter, StringBuilder value, uint flags);
     [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "SystemParametersInfoW", SetLastError = true)]
@@ -590,25 +565,6 @@ public static class OmniWin32
         return new IntPtr(SetWindowLong32(hwnd, index, value.ToInt32()));
     }
 
-    private static APPBARDATA NewAppBarData(IntPtr hwnd, RECT rect)
-    {
-        return new APPBARDATA {
-            cbSize = Marshal.SizeOf(typeof(APPBARDATA)),
-            hWnd = hwnd,
-            uCallbackMessage = (uint)(WM_APP + 57),
-            uEdge = ABE_TOP,
-            rc = rect,
-            lParam = IntPtr.Zero
-        };
-    }
-
-    private static APPBARDATA NewAppBarData(IntPtr hwnd, RECT rect, uint edge)
-    {
-        APPBARDATA data = NewAppBarData(hwnd, rect);
-        data.uEdge = edge;
-        return data;
-    }
-
     private static bool SetAsShellBackground(IntPtr window, int x, int y, int width, int height)
     {
         int style = GetWindowLongPtr(window, GWL_STYLE).ToInt32();
@@ -672,92 +628,6 @@ public static class OmniWin32
             throw new InvalidOperationException("Desktop window bounds did not match the monitor: "
                 + actual.Left + "," + actual.Top + " "
                 + (actual.Right - actual.Left) + "x" + (actual.Bottom - actual.Top));
-        }
-        return true;
-    }
-
-    private static bool CaptureOriginalWorkArea()
-    {
-        if (HasOriginalWorkArea) return true;
-        RECT current = new RECT();
-        if (!SystemParametersInfo(SPI_GETWORKAREA, 0, ref current, 0)) return false;
-        OriginalWorkArea = current;
-        HasOriginalWorkArea = true;
-        return true;
-    }
-
-    private static bool ReserveWorkArea(RECT requested, RECT monitorBounds)
-    {
-        if (!CaptureOriginalWorkArea()) return false;
-        RECT reserved = OriginalWorkArea;
-        foreach (var entry in AppBarRectangles) {
-            RECT rectangle = entry.Value;
-            uint edge = AppBarEdges.ContainsKey(entry.Key) ? AppBarEdges[entry.Key] : ABE_TOP;
-            if (edge == ABE_LEFT) {
-                reserved.Left = Math.Max(reserved.Left, rectangle.Right);
-            } else if (edge == ABE_RIGHT) {
-                reserved.Right = Math.Min(reserved.Right, rectangle.Left);
-            } else if (edge == ABE_TOP) {
-                reserved.Top = Math.Max(reserved.Top, rectangle.Bottom);
-            } else if (edge == ABE_BOTTOM) {
-                reserved.Bottom = Math.Min(reserved.Bottom, rectangle.Top);
-            }
-        }
-        if (reserved.Left >= reserved.Right || reserved.Top >= reserved.Bottom) return false;
-        if (reserved.Left < monitorBounds.Left) reserved.Left = monitorBounds.Left;
-        if (reserved.Top < monitorBounds.Top) reserved.Top = monitorBounds.Top;
-        if (reserved.Right > monitorBounds.Right) reserved.Right = monitorBounds.Right;
-        if (reserved.Bottom > monitorBounds.Bottom) reserved.Bottom = monitorBounds.Bottom;
-        if (reserved.Top >= reserved.Bottom) return false;
-        if (!SystemParametersInfo(SPI_SETWORKAREA, 0, ref reserved, SPIF_SENDCHANGE)) return false;
-        WorkAreaReserved = true;
-        return true;
-    }
-
-    private static bool RestoreWorkArea()
-    {
-        if (!HasOriginalWorkArea || !WorkAreaReserved) {
-            HasOriginalWorkArea = false;
-            WorkAreaReserved = false;
-            return true;
-        }
-        RECT original = OriginalWorkArea;
-        if (!SystemParametersInfo(SPI_SETWORKAREA, 0, ref original, SPIF_SENDCHANGE)) return false;
-        HasOriginalWorkArea = false;
-        WorkAreaReserved = false;
-        return true;
-    }
-
-    private static bool ReapplyAppBarWorkArea()
-    {
-        if (!HasOriginalWorkArea) return true;
-        RECT reserved = OriginalWorkArea;
-        foreach (var entry in AppBarRectangles) {
-            RECT rectangle = entry.Value;
-            uint edge = AppBarEdges.ContainsKey(entry.Key) ? AppBarEdges[entry.Key] : ABE_TOP;
-            if (edge == ABE_LEFT) reserved.Left = Math.Max(reserved.Left, rectangle.Right);
-            else if (edge == ABE_RIGHT) reserved.Right = Math.Min(reserved.Right, rectangle.Left);
-            else if (edge == ABE_TOP) reserved.Top = Math.Max(reserved.Top, rectangle.Bottom);
-            else if (edge == ABE_BOTTOM) reserved.Bottom = Math.Min(reserved.Bottom, rectangle.Top);
-        }
-        if (reserved.Left >= reserved.Right || reserved.Top >= reserved.Bottom) return false;
-        if (!SystemParametersInfo(SPI_SETWORKAREA, 0, ref reserved, SPIF_SENDCHANGE)) return false;
-        WorkAreaReserved = true;
-        return true;
-    }
-
-    private static bool IsWorkAreaReserved(RECT requested, RECT monitorBounds)
-    {
-        RECT current = new RECT();
-        if (!SystemParametersInfo(SPI_GETWORKAREA, 0, ref current, 0)) return false;
-        if (AppBarRectangles.Count == 0) return true;
-        foreach (var entry in AppBarRectangles) {
-            RECT rectangle = entry.Value;
-            uint appBarEdge = AppBarEdges.ContainsKey(entry.Key) ? AppBarEdges[entry.Key] : ABE_TOP;
-            if (appBarEdge == ABE_LEFT && current.Left < rectangle.Right - 2) return false;
-            if (appBarEdge == ABE_RIGHT && current.Right > rectangle.Left + 2) return false;
-            if (appBarEdge == ABE_TOP && current.Top < rectangle.Bottom - 2) return false;
-            if (appBarEdge == ABE_BOTTOM && current.Bottom > rectangle.Top + 2) return false;
         }
         return true;
     }
@@ -942,15 +812,6 @@ public static class OmniWin32
         int x = Math.Max(area.Left, Math.Min(bounds.Left, area.Right - width));
         int y = Math.Max(area.Top, Math.Min(bounds.Top, area.Bottom - height));
         return new RECT { Left = x, Top = y, Right = x + width, Bottom = y + height };
-    }
-
-    private static bool PositionFallbackDock(IntPtr window, RECT requested, RECT monitorBounds, int width, int height)
-    {
-        if (!ReserveWorkArea(requested, monitorBounds)) return false;
-        if (SetWindowPos(window, new IntPtr(-1), requested.Left, requested.Top,
-            Math.Max(1, width), Math.Max(1, height), SWP_NOACTIVATE)) return true;
-        RestoreWorkArea();
-        return false;
     }
 
     private static string GetImagePath(uint pid)
@@ -1178,111 +1039,6 @@ public static class OmniWin32
         SetParent(window, previousParent);
         SetWindowLongPtr(window, GWL_STYLE, new IntPtr(style));
         return SetAsShellBackground(window, x, y, width, height);
-    }
-
-    public static bool SetDock(long hwnd, int x, int y, int width, int height, string edgeName)
-    {
-        IntPtr window = new IntPtr(hwnd);
-        IntPtr monitor = MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST);
-        if (monitor == IntPtr.Zero) throw new InvalidOperationException("Could not locate the dock window's monitor");
-        MONITORINFO monitorInfo = new MONITORINFO { cbSize = Marshal.SizeOf(typeof(MONITORINFO)) };
-        if (!GetMonitorInfo(monitor, ref monitorInfo))
-            throw new InvalidOperationException("GetMonitorInfo failed: " + Marshal.GetLastWin32Error());
-        RECT monitorBounds = monitorInfo.rcMonitor;
-        if (!CaptureOriginalWorkArea()) throw new InvalidOperationException("Could not capture the original Windows work area");
-        int requestedHeight = Math.Max(1, height);
-        RECT requested = new RECT { Left = x, Top = y, Right = x + Math.Max(1, width), Bottom = y + requestedHeight };
-        uint edge = edgeName == "left" ? ABE_LEFT
-            : edgeName == "right" ? ABE_RIGHT
-            : edgeName == "bottom" ? ABE_BOTTOM
-            : ABE_TOP;
-        APPBARDATA data = NewAppBarData(window, requested, edge);
-        lock (AppBarSync) {
-            AppBarRectangles[window] = requested;
-            AppBarEdges[window] = edge;
-        }
-        if (!AppBars.Contains(window)) {
-            if (SHAppBarMessage(ABM_NEW, ref data) == UIntPtr.Zero)
-                return PositionFallbackDock(window, requested, monitorBounds, width, requestedHeight);
-            AppBars.Add(window);
-        }
-        data = NewAppBarData(window, requested, edge);
-        if (SHAppBarMessage(ABM_QUERYPOS, ref data) == UIntPtr.Zero) {
-            RemoveDock(hwnd);
-            return PositionFallbackDock(window, requested, monitorBounds, width, requestedHeight);
-        }
-        RECT positionedBounds = data.rc;
-        lock (AppBarSync) AppBarRectangles[window] = positionedBounds;
-        if (SHAppBarMessage(ABM_SETPOS, ref data) == UIntPtr.Zero) {
-            RemoveDock(hwnd);
-            return PositionFallbackDock(window, requested, monitorBounds, width, requestedHeight);
-        }
-        int positionedWidth = positionedBounds.Right - positionedBounds.Left;
-        int positionedHeight = positionedBounds.Bottom - positionedBounds.Top;
-        bool workAreaReserved = ReserveWorkArea(positionedBounds, monitorBounds);
-        bool positioned = SetWindowPos(window, new IntPtr(-1), positionedBounds.Left, positionedBounds.Top,
-            positionedWidth, positionedHeight, SWP_NOACTIVATE);
-        RECT actual = new RECT();
-        bool atRequestedBounds = GetWindowRect(window, out actual)
-            && actual.Left == positionedBounds.Left && actual.Top == positionedBounds.Top
-            && actual.Right - actual.Left == positionedWidth && actual.Bottom - actual.Top == positionedHeight;
-        if (positioned && atRequestedBounds && workAreaReserved && IsWorkAreaReserved(positionedBounds, monitorBounds))
-            return true;
-        RemoveDock(hwnd);
-        return PositionFallbackDock(window, requested, monitorBounds, width, requestedHeight);
-    }
-
-    public static bool ResetDock(long hwnd)
-    {
-        IntPtr window = new IntPtr(hwnd);
-        if (!IsWindow(window)) return false;
-        bool wasRegistered = AppBars.Contains(window);
-        APPBARDATA data = NewAppBarData(window, new RECT());
-        UIntPtr removed = SHAppBarMessage(ABM_REMOVE, ref data);
-        AppBars.Remove(window);
-        lock (AppBarSync) {
-            AppBarRectangles.Remove(window);
-            AppBarEdges.Remove(window);
-        }
-        bool restored = AppBars.Count == 0
-            ? RestoreWorkArea()
-            : ReapplyAppBarWorkArea();
-        return (!wasRegistered || removed != UIntPtr.Zero) && restored;
-    }
-
-    public static bool RemoveDock(long hwnd)
-    {
-        IntPtr window = new IntPtr(hwnd);
-        bool wasRegistered = AppBars.Remove(window);
-        lock (AppBarSync) {
-            AppBarRectangles.Remove(window);
-            AppBarEdges.Remove(window);
-        }
-        bool removed = true;
-        if (wasRegistered) {
-            APPBARDATA data = NewAppBarData(window, new RECT());
-            removed = SHAppBarMessage(ABM_REMOVE, ref data) != UIntPtr.Zero;
-        }
-        bool restored = AppBars.Count == 0
-            ? RestoreWorkArea()
-            : ReapplyAppBarWorkArea();
-        return removed && restored;
-    }
-
-    public static bool ResetAllDockReservations()
-    {
-        bool removed = true;
-        foreach (IntPtr window in new List<IntPtr>(AppBars)) {
-            APPBARDATA data = NewAppBarData(window, new RECT());
-            if (SHAppBarMessage(ABM_REMOVE, ref data) == UIntPtr.Zero) removed = false;
-        }
-        AppBars.Clear();
-        lock (AppBarSync) {
-            AppBarRectangles.Clear();
-            AppBarEdges.Clear();
-        }
-        bool restored = RestoreWorkArea();
-        return removed && restored;
     }
 
     private static bool Focus(long hwnd)

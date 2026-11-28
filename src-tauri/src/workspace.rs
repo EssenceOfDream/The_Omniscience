@@ -217,7 +217,7 @@ pub(crate) fn set_windows_shell_layer(
 }
 
 #[cfg(target_os = "windows")]
-fn set_windows_panel_dock(app: &AppHandle, panel: &WebviewWindow) -> Result<(), String> {
+fn set_windows_panel_dock(panel: &WebviewWindow) -> Result<(), String> {
     let hwnd = panel
         .hwnd()
         .map_err(|error| format!("Could not read the panel window handle: {error}"))?
@@ -228,57 +228,35 @@ fn set_windows_panel_dock(app: &AppHandle, panel: &WebviewWindow) -> Result<(), 
     let size = panel
         .inner_size()
         .map_err(|error| format!("Could not read the panel size: {error}"))?;
-    let node_bridge = app.state::<NodeBridge>();
-    let mut runtime = node_bridge
-        .0
-        .lock()
-        .map_err(|_| "Node.js sidecar lock is unavailable".to_string())?;
-    let result = request_node(
-        &mut runtime,
-        "set-shell-panel-dock",
-        json!({
-            "hwnd": hwnd.to_string(),
-            "x": position.x,
-            "y": position.y,
-            "width": size.width,
-            "height": size.height,
-        }),
-    )?;
-    if result.as_bool() != Some(true) {
+    let width = i32::try_from(size.width)
+        .map_err(|error| format!("Panel width is outside the supported range: {error}"))?;
+    let height = i32::try_from(size.height)
+        .map_err(|error| format!("Panel height is outside the supported range: {error}"))?;
+    if !crate::windows::reserve_panel_work_area(hwnd, position.x, position.y, width, height)? {
         return Err("Could not reserve the workspace panel area".to_string());
     }
     Ok(())
 }
 
 #[cfg(not(target_os = "windows"))]
-fn set_windows_panel_dock(_app: &AppHandle, _panel: &WebviewWindow) -> Result<(), String> {
+fn set_windows_panel_dock(_panel: &WebviewWindow) -> Result<(), String> {
     Ok(())
 }
 
 #[cfg(target_os = "windows")]
-fn remove_windows_panel_dock(app: &AppHandle, panel: &WebviewWindow) -> Result<(), String> {
+fn remove_windows_panel_dock(panel: &WebviewWindow) -> Result<(), String> {
     let hwnd = panel
         .hwnd()
         .map_err(|error| format!("Could not read the panel window handle: {error}"))?
         .0 as usize;
-    let node_bridge = app.state::<NodeBridge>();
-    let mut runtime = node_bridge
-        .0
-        .lock()
-        .map_err(|_| "Node.js sidecar lock is unavailable".to_string())?;
-    let result = request_node(
-        &mut runtime,
-        "remove-shell-panel-dock",
-        json!({ "hwnd": hwnd.to_string() }),
-    )?;
-    if result.as_bool() != Some(true) {
+    if !crate::windows::release_panel_work_area(hwnd)? {
         return Err("Could not release the workspace panel area".to_string());
     }
     Ok(())
 }
 
 #[cfg(not(target_os = "windows"))]
-fn remove_windows_panel_dock(_app: &AppHandle, _panel: &WebviewWindow) -> Result<(), String> {
+fn remove_windows_panel_dock(_panel: &WebviewWindow) -> Result<(), String> {
     Ok(())
 }
 
@@ -480,7 +458,7 @@ pub(crate) fn start_native_workspace_window_setup(app: AppHandle) {
             set_windows_shell_layer(&app, &desktop, "desktop")?;
             set_windows_shell_layer(&app, &panel, "top")?;
             set_windows_shell_layer(&app, &controls, "top")?;
-            set_windows_panel_dock(&app, &panel)
+            set_windows_panel_dock(&panel)
         })();
         if let Err(error) = result {
             eprintln!("[workspace] failed to initialize native window layers: {error}");
@@ -514,7 +492,7 @@ fn close_workspace_on_window_close(
             let app = app.clone();
             let panel = panel.clone();
             thread::spawn(move || {
-                if let Err(error) = remove_windows_panel_dock(&app, &panel) {
+                if let Err(error) = remove_windows_panel_dock(&panel) {
                     eprintln!("[workspace] failed to release panel work area: {error}");
                 }
                 app.exit(0);
@@ -687,5 +665,4 @@ mod workspace_tests {
         );
         assert_eq!(workspace_taskbar_height(Ok(None), 2.0), 0.0);
     }
-
 }

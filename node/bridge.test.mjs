@@ -315,39 +315,6 @@ test('places shell windows at the desktop bottom and topmost through the native 
   }, context), /valid shell window handle/);
 });
 
-test('reserves and releases the workspace panel work area', async () => {
-  const requests = [];
-  const context = {
-    platform: 'win32',
-    nativeWindowHost: {
-      request: async (action, payload) => {
-        requests.push({ action, payload });
-        return true;
-      },
-    },
-  };
-
-  assert.equal(await handleRequest({
-    method: 'set-shell-panel-dock',
-    payload: { hwnd: '1234', x: 123, y: 48, width: 1397, height: 28 },
-  }, context), true);
-  assert.equal(await handleRequest({
-    method: 'remove-shell-panel-dock',
-    payload: { hwnd: '1234' },
-  }, context), true);
-  assert.deepEqual(requests, [
-    {
-      action: 'dock',
-      payload: { hwnd: '1234', x: 123, y: 48, width: 1397, height: 28, edge: 'top' },
-    },
-    { action: 'dock-remove', payload: { hwnd: '1234' } },
-  ]);
-  await assert.rejects(handleRequest({
-    method: 'set-shell-panel-dock',
-    payload: { hwnd: '1234', x: 0, y: 0, width: 0, height: 28 },
-  }, context), /Valid shell panel bounds/);
-});
-
 test('discovers Manifest V3 extensions and resolves local popup assets', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'omni-extensions-'));
   const extensionDir = path.join(root, 'extensions', 'theme');

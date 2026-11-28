@@ -196,7 +196,13 @@ pub fn run() {
         .expect("error while building tauri application");
 
     app.run(|app, event| {
-        if matches!(event, RunEvent::Ready) {
+        #[cfg(target_os = "windows")]
+        if matches!(&event, RunEvent::Exit) {
+            if let Err(error) = windows::reset_panel_docks() {
+                eprintln!("[workspace] failed to reset Windows panel work area: {error}");
+            }
+        }
+        if matches!(&event, RunEvent::Ready) {
             let geometry = *app.state::<WorkspaceGeometry>();
             start_native_workspace_window_setup(app.clone());
             start_workspace_position_watchdog(app.clone(), geometry.taskbar_height);
