@@ -21,7 +21,6 @@ import {
 } from './tauri';
 import { useSetting } from './settings/useSettings';
 import { installTopbarBridge } from './topbar-bridge';
-import './App.css';
 
 const overviewTabDefinitions = [
   { id: 'apps-list', label: 'Приложения' },

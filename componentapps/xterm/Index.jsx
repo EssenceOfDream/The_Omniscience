@@ -1,12 +1,16 @@
 import React, { useEffect, useRef } from 'react';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
-import '@xterm/xterm/css/xterm.css';
+import terminalStyles from '@xterm/xterm/css/xterm.css?inline';
 
 const TerminalComponent = () => {
   const containerRef = useRef(null);
 
   useEffect(() => {
+    const styleElement = document.createElement('style');
+    styleElement.textContent = terminalStyles;
+    document.head.append(styleElement);
+
     const term = new Terminal({
       cursorBlink: true,
       theme: {
@@ -27,7 +31,10 @@ const TerminalComponent = () => {
       console.warn('electron_componentapp_xterm_API не найден');
       term.writeln('Добро пожаловать в терминал!');
       term.writeln('(Для полноценной работы настройте preload)');
-      return () => term.dispose();
+      return () => {
+        styleElement.remove();
+        term.dispose();
+      };
     }
 
     // Слушаем данные от pty. offData — функция снятия подписки.
@@ -52,6 +59,7 @@ const TerminalComponent = () => {
     window.addEventListener('resize', handleResize);
 
     return () => {
+      styleElement.remove();
       window.removeEventListener('resize', handleResize);
 
       // Явно просим main убить pty. Основная уборка — на стороне main

@@ -2,6 +2,7 @@ import path from 'node:path';
 import getExtensionRuntime from './getExtensionRuntime.mjs';
 import listNativeApps from './listNativeApps.mjs';
 import launchNativeApp from './launchNativeApp.mjs';
+import getNativeAppLaunchTarget from './getNativeAppLaunchTarget.mjs';
 import invokeComponentappIpc from './invokeComponentappIpc.mjs';
 import listHiddenWindows from './listHiddenWindows.mjs';
 import listNativeWindows from './listNativeWindows.mjs';
@@ -50,6 +51,9 @@ export default async function (request, context) {
   }
   if (request?.method === 'launch-native-app') {
     return launchNativeApp(request.payload, context);
+  }
+  if (request?.method === 'get-native-app-launch-target') {
+    return getNativeAppLaunchTarget(request.payload, context);
   }
   if (request?.method === 'get-windows-file-icons') {
     const requests = request.payload?.requests;
@@ -111,9 +115,6 @@ export default async function (request, context) {
   }
   if (request?.method === 'explorer-shell-status') {
     return getExplorerShellStatus(context);
-  }
-  if (request?.method === 'explorer-fullscreen-status') {
-    return getWindowsNativeHost(context).request('explorer-fullscreen-status', request.payload);
   }
   if (request?.method === 'set-shell-window-layer') {
     return setShellWindowLayer(request.payload, context);

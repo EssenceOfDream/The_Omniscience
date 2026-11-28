@@ -109,10 +109,8 @@ pub fn invoke(
 The frontend calls it through the compatibility API
 `window.electron_componentapp_API.invoke(channel, ...args)`. The method name is
 passed as `channel`, and the arguments are passed to Rust as a JSON array.
-Without a Rust backend, the compatibility bridge also preserves the existing
-file IPC used by Chonky and Monaco. Existing JavaScript and JSX application
-files do not need to be changed to use the catalog or frontend-entrypoint
-support.
+Existing JavaScript and JSX application files do not need to be changed to use
+the catalog or frontend-entrypoint support.
 
 ## Current scope
 

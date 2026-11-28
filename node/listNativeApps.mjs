@@ -3,7 +3,7 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import windowsUwpHostPath from './windowsUwpHostPath.mjs';
-import { parseWindowsUwpApps } from '../main/windowsUwpApps.js';
+import { parseWindowsUwpApps } from './windows-uwp-apps/index.mjs';
 import getWindowsIcons from './getWindowsIcons.mjs';
 import collectStartMenuShortcuts from './collectStartMenuShortcuts.mjs';
 

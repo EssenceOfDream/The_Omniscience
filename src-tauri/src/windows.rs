@@ -27,6 +27,14 @@ use crate::{
     },
 };
 
+#[cfg(target_os = "windows")]
+mod explorer_fullscreen;
+#[cfg(target_os = "windows")]
+mod fullscreen_monitor_bounds;
+
+#[cfg(target_os = "windows")]
+pub(crate) use explorer_fullscreen::is_foreground_fullscreen_on_taskbar_monitor;
+
 static PROGRAM_WINDOW_ID: AtomicU64 = AtomicU64::new(1);
 static POPUP_WINDOW_ID: AtomicU64 = AtomicU64::new(1);
 

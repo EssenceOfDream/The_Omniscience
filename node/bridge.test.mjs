@@ -463,32 +463,6 @@ test('builds TypeScript componentapps from both roots without leaving generated 
   }
 });
 
-test('does not expose Monaco filesystem IPC handled by Rust', async () => {
-  const root = await mkdtemp(path.join(os.tmpdir(), 'omni-componentapp-ipc-'));
-  const textPath = path.join(root, 'sample.txt');
-  try {
-    await writeFile(textPath, 'first version');
-    const context = { projectRoot: root, platform: process.platform };
-    for (const [appId, channel] of [
-      ['Chonky', 'get-files'],
-      ['Monaco', 'get-files'],
-      ['Monaco', 'read-file'],
-      ['Monaco', 'write-file'],
-      ['Monaco', 'check-text-file'],
-    ]) {
-      await assert.rejects(
-        handleRequest({
-          method: 'componentapp-ipc',
-          payload: { appId, channel, args: [textPath] },
-        }, context),
-        /Unsupported legacy IPC channel/,
-      );
-    }
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
-
 test('adapts NetworkManager Wi-Fi requests and reports unsupported Bluetooth explicitly', async () => {
   const calls = [];
   const context = {
@@ -731,7 +705,7 @@ test('lists Windows Start Menu shortcuts and packaged apps for the shell menu', 
   }
 });
 
-test('launches only listed Windows shortcuts and packaged apps', async () => {
+test('launches listed Windows shortcuts and resolves packaged app IDs', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'omni-tauri-native-launch-'));
   const appData = path.join(root, 'user');
   const programs = path.join(
@@ -786,15 +760,18 @@ test('launches only listed Windows shortcuts and packaged apps', async () => {
       'unref',
     ]);
 
-    assert.deepEqual(await handleRequest({
+    const packagedAppId = apps.find(({ launchType }) => launchType === 'uwp').id;
+    assert.equal(await handleRequest({
+      method: 'get-native-app-launch-target',
+      payload: { id: packagedAppId },
+    }, context), appUserModelId);
+    await assert.rejects(handleRequest({
       method: 'launch-native-app',
-      payload: { id: apps.find(({ launchType }) => launchType === 'uwp').id },
-    }, context), { opened: true });
-    assert.deepEqual(processCalls.at(-1).args.slice(-3), [
-      'Launch',
-      '-AppId',
-      appUserModelId,
-    ]);
+      payload: { id: packagedAppId },
+    }, context), /must be activated by the Rust host/);
+    assert.equal(processCalls.some((call) => (
+      typeof call === 'object' && call.args?.at(-1) === 'Launch'
+    )), false);
     await assert.rejects(
       handleRequest({
         method: 'launch-native-app',
@@ -1289,29 +1266,6 @@ test('reports when hidden-window enumeration is unavailable off Windows', async 
   );
 });
 
-test('reports whether a foreground fullscreen window covers the Explorer taskbar monitor', async () => {
-  const requests = [];
-  const context = {
-    projectRoot: 'C:\\Omniscience',
-    platform: 'win32',
-    nativeWindowHost: {
-      async request(action, payload) {
-        requests.push({ action, payload });
-        return true;
-      },
-    },
-  };
-
-  assert.equal(await handleRequest({
-    method: 'explorer-fullscreen-status',
-    payload: { excludedWindowHandle: '5678' },
-  }, context), true);
-  assert.deepEqual(requests, [{
-    action: 'explorer-fullscreen-status',
-    payload: { excludedWindowHandle: '5678' },
-  }]);
-});
-
 test('does not expose filesystem methods now handled by the Rust host', async () => {
   for (const method of [
     'list-directory',
@@ -1343,13 +1297,6 @@ test('does not expose filesystem methods now handled by the Rust host', async ()
       `${method} should be routed by the Rust host`,
     );
   }
-  await assert.rejects(
-    handleRequest({
-      method: 'componentapp-ipc',
-      payload: { appId: 'Chonky', channel: 'get-default-folders', args: [] },
-    }, { projectRoot: 'C:\\Omniscience' }),
-    /Unsupported legacy IPC channel/,
-  );
 });
 
 test('serves built app files locally without exposing files outside dist', async () => {

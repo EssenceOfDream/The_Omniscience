@@ -22,6 +22,7 @@ mod open_with;
 mod reveal_file_path;
 mod windows_everything;
 mod windows_settings;
+mod windows_uwp;
 
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x08000000;
@@ -307,6 +308,24 @@ pub(crate) async fn node_request(
 ) -> Result<Value, String> {
     if let Some(result) = filesystem::dispatch(&method, &payload)? {
         return Ok(result);
+    }
+    #[cfg(target_os = "windows")]
+    if method == "launch-native-app" {
+        if let Some(id) = payload.get("id").and_then(Value::as_str) {
+            if id.starts_with("native:uwp:") {
+                let launch_target = call_node(
+                    Arc::clone(&state.0),
+                    "get-native-app-launch-target".to_string(),
+                    json!({ "id": id }),
+                )
+                .await?
+                .as_str()
+                .map(str::to_string)
+                .ok_or_else(|| "The packaged application ID is unavailable".to_string())?;
+                windows_uwp::activate_app_user_model_id(launch_target).await?;
+                return Ok(json!({ "opened": true }));
+            }
+        }
     }
     if method == "prepare-program-window-drag" {
         return Err("This internal window drag method is not directly available".to_string());

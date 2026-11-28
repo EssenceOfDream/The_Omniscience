@@ -6,7 +6,6 @@ import ThemeApplier from '../componentapps/desktop/components/ThemeApplier';
 import useViewStateBridge from '../componentapps/desktop/hooks/useViewStateBridge';
 import { installDesktopBridge } from './desktop-bridge';
 import { installWindowChrome, mountApp, nodeRequest } from './tauri';
-import './App.css';
 
 const darkTheme = createTheme({
   palette: {

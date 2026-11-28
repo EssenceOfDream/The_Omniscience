@@ -367,13 +367,6 @@ pub(crate) fn start_workspace_position_watchdog(app: AppHandle, taskbar_height: 
 }
 
 #[cfg(target_os = "windows")]
-fn workspace_visibility_from_status(status: &Value) -> Result<bool, String> {
-    status
-        .as_bool()
-        .ok_or_else(|| "Explorer fullscreen status was not a boolean".to_string())
-}
-
-#[cfg(target_os = "windows")]
 fn set_workspace_window_visibility(
     window: &WebviewWindow,
     visible: bool,
@@ -433,19 +426,7 @@ fn start_workspace_visibility_watchdog(app: AppHandle) {
                     .hwnd()
                     .map_err(|error| format!("Could not read the desktop window handle: {error}"))?
                     .0 as usize;
-                let bridge = app
-                    .try_state::<NodeBridge>()
-                    .ok_or_else(|| "Node.js sidecar state is unavailable".to_string())?;
-                let mut runtime = bridge
-                    .0
-                    .lock()
-                    .map_err(|_| "Node.js sidecar lock is unavailable".to_string())?;
-                let status = request_node(
-                    &mut runtime,
-                    "explorer-fullscreen-status",
-                    json!({ "excludedWindowHandle": desktop_handle.to_string() }),
-                )?;
-                workspace_visibility_from_status(&status)
+                crate::windows::is_foreground_fullscreen_on_taskbar_monitor(desktop_handle)
             })();
 
             match status {
@@ -702,7 +683,7 @@ pub(crate) fn set_controls_cross_mode(
 
 #[cfg(all(test, target_os = "windows"))]
 mod workspace_tests {
-    use super::{workspace_taskbar_height, workspace_visibility_from_status};
+    use super::workspace_taskbar_height;
     use serde_json::json;
 
     #[test]
@@ -721,10 +702,4 @@ mod workspace_tests {
         assert_eq!(workspace_taskbar_height(Ok(json!({})), 2.0), 0.0);
     }
 
-    #[test]
-    fn fullscreen_status_controls_overlay_visibility_and_rejects_bad_responses() {
-        assert!(workspace_visibility_from_status(&json!(true)).unwrap());
-        assert!(!workspace_visibility_from_status(&json!(false)).unwrap());
-        assert!(workspace_visibility_from_status(&json!({})).is_err());
-    }
 }

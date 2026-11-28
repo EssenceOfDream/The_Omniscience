@@ -1,8 +1,4 @@
-const APP_USER_MODEL_ID_PATTERN = /^[^\\/:!]+_[^\\/:!]+![^\\/:!]+$/;
-
-export function isWindowsUwpAppUserModelId(value) {
-  return typeof value === 'string' && APP_USER_MODEL_ID_PATTERN.test(value);
-}
+import { isWindowsUwpAppUserModelId } from './is-windows-uwp-app-user-model-id.mjs';
 
 export function parseWindowsUwpApps(output) {
   const parsed = JSON.parse(output);
