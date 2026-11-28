@@ -33,9 +33,13 @@ mod explorer_fullscreen;
 mod fullscreen_monitor_bounds;
 #[cfg(target_os = "windows")]
 mod monitor_bounds;
+mod native_window_drag;
 #[cfg(target_os = "windows")]
 pub(crate) mod native_window_focus;
-mod native_window_drag;
+#[cfg(target_os = "windows")]
+mod native_window_list;
+#[cfg(target_os = "windows")]
+mod native_window_visibility;
 #[cfg(target_os = "windows")]
 mod panel_dock;
 #[cfg(target_os = "windows")]
@@ -48,6 +52,10 @@ mod shell_window_layer;
 #[cfg(target_os = "windows")]
 pub(crate) use explorer_fullscreen::is_foreground_fullscreen_on_taskbar_monitor;
 pub(crate) use native_window_drag::prepare_native_window_drag;
+#[cfg(target_os = "windows")]
+pub(crate) use native_window_list::enumerate_native_windows;
+#[cfg(target_os = "windows")]
+pub(crate) use native_window_visibility::is_native_window_listed;
 #[cfg(target_os = "windows")]
 pub(crate) use panel_dock::{release_panel_work_area, reserve_panel_work_area, reset_panel_docks};
 #[cfg(target_os = "windows")]

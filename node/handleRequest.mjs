@@ -4,12 +4,10 @@ import listNativeApps from './listNativeApps.mjs';
 import launchNativeApp from './launchNativeApp.mjs';
 import getNativeAppLaunchTarget from './getNativeAppLaunchTarget.mjs';
 import invokeComponentappIpc from './invokeComponentappIpc.mjs';
-import listHiddenWindows from './listHiddenWindows.mjs';
-import listNativeWindows from './listNativeWindows.mjs';
+import formatNativeWindows from './formatNativeWindows.mjs';
 import setDesktopClipboard from './setDesktopClipboard.mjs';
 import getDesktopClipboard from './getDesktopClipboard.mjs';
 import pasteDesktopClipboard from './pasteDesktopClipboard.mjs';
-import getWindowsNativeHost from './getWindowsNativeHost.mjs';
 import getWindowsIcons from './getWindowsIcons.mjs';
 import validatePasteDestination from './validatePasteDestination.mjs';
 import validateExistingPaths from './validateExistingPaths.mjs';
@@ -62,11 +60,15 @@ export default async function (request, context) {
     }
     return Object.fromEntries(await getWindowsIcons(requests, context));
   }
-  if (request?.method === 'list-hidden-windows') {
-    return listHiddenWindows(context);
-  }
-  if (request?.method === 'list-native-windows') {
-    return listNativeWindows(context);
+  if (request?.method === 'format-native-windows') {
+    const windows = request.payload?.windows;
+    if ((context.platform ?? process.platform) !== 'win32') {
+      throw new Error('The hidden-windows panel is only supported on Windows');
+    }
+    if (!Array.isArray(windows) || typeof request.payload.hidden !== 'boolean') {
+      throw new Error('Native window formatting requires a window list and visibility mode');
+    }
+    return formatNativeWindows(windows, request.payload.hidden, context);
   }
   if (request?.method === 'copy-files' || request?.method === 'cut-files') {
     return setDesktopClipboard(

@@ -15,10 +15,6 @@ export default async function () {
     fileServerUrl: null,
     themeSettings: { ...DEFAULT_THEME_SETTINGS },
     platform: process.platform,
-    nativeWindowOwnPid: Number.isSafeInteger(Number(process.argv[3]))
-      && Number(process.argv[3]) > 0
-      ? Number(process.argv[3])
-      : process.pid,
   };
   const { server, baseUrl } = await startFileServer(
     path.join(projectRoot, 'public', 'omniscience'),
@@ -44,7 +40,6 @@ export default async function () {
       }
     }
   } finally {
-    context.nativeWindowHost?.close();
     context.windowsAppIconHost?.close();
     server.close();
   }

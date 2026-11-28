@@ -891,41 +891,39 @@ test('returns an explicit error for unknown sidecar methods', async () => {
   );
 });
 
-test('lists only windows hidden from the Windows taskbar', async () => {
-  const requests = [];
+test('formats only windows hidden from the Windows taskbar', async () => {
+  const iconRequests = [];
   const context = {
     projectRoot: 'C:\\Omniscience',
     platform: 'win32',
     async extractWindowsAppIcons(requests) {
+      iconRequests.push(...requests);
       return new Map(requests.map((request) => [
         request.id,
         { dataUrl: 'data:image/png;base64,hidden-window' },
       ]));
     },
-    nativeWindowHost: {
-      async request(action, payload) {
-        requests.push({ action, payload });
-        if (action === 'list') {
-          return [
-            {
-              id: '101',
-              title: 'Hidden player',
-              pid: 12,
-              imagePath: 'C:\\Apps\\player.exe',
-              taskbarHidden: true,
-              minimized: true,
-              maximized: false,
-              focused: false,
-            },
-            { id: '102', title: 'Visible app', taskbarHidden: false, maximized: false },
-          ];
-        }
-        return true;
-      },
-    },
   };
 
-  const windows = await handleRequest({ method: 'list-hidden-windows' }, context);
+  const windows = await handleRequest({
+    method: 'format-native-windows',
+    payload: {
+      hidden: true,
+      windows: [
+        {
+          id: '101',
+          title: 'Hidden player',
+          pid: 12,
+          imagePath: 'C:\\Apps\\player.exe',
+          taskbarHidden: true,
+          minimized: true,
+          maximized: false,
+          focused: false,
+        },
+        { id: '102', title: 'Visible app', taskbarHidden: false, maximized: false },
+      ],
+    },
+  }, context);
   assert.deepEqual(windows, [{
     id: '101',
     title: 'Hidden player',
@@ -937,49 +935,49 @@ test('lists only windows hidden from the Windows taskbar', async () => {
     focused: false,
   }]);
 
-  assert.deepEqual(requests.map(({ action }) => action), ['list']);
+  assert.deepEqual(iconRequests.map(({ path: iconPath }) => iconPath), [
+    'C:\\Apps\\player.exe',
+  ]);
 });
 
-test('lists visible native app windows for the window controls', async () => {
-  const requests = [];
+test('formats visible native app windows for the window controls', async () => {
+  const iconRequests = [];
   const context = {
     projectRoot: 'C:\\Omniscience',
     platform: 'win32',
     async extractWindowsAppIcons(requests) {
+      iconRequests.push(...requests);
       return new Map(requests.map((request) => [
         request.id,
         { dataUrl: 'data:image/png;base64,visible-window' },
       ]));
     },
-    nativeWindowHost: {
-      async request(action, payload) {
-        requests.push({ action, payload });
-        if (action === 'list') {
-          return [
-            {
-              id: '201',
-              title: 'Visible app',
-              pid: 24,
-              imagePath: 'C:\\Apps\\visible.exe',
-              visible: true,
-              taskbarHidden: false,
-              focused: true,
-              maximized: false,
-              x: 10,
-              y: 20,
-              width: 800,
-              height: 600,
-            },
-            { id: '202', title: 'Hidden app', visible: true, taskbarHidden: true },
-            { id: '203', title: 'Invisible app', visible: false, taskbarHidden: false },
-          ];
-        }
-        return true;
-      },
-    },
   };
 
-  const windows = await handleRequest({ method: 'list-native-windows' }, context);
+  const windows = await handleRequest({
+    method: 'format-native-windows',
+    payload: {
+      hidden: false,
+      windows: [
+        {
+          id: '201',
+          title: 'Visible app',
+          pid: 24,
+          imagePath: 'C:\\Apps\\visible.exe',
+          visible: true,
+          taskbarHidden: false,
+          focused: true,
+          maximized: false,
+          x: 10,
+          y: 20,
+          width: 800,
+          height: 600,
+        },
+        { id: '202', title: 'Hidden app', visible: true, taskbarHidden: true },
+        { id: '203', title: 'Invisible app', visible: false, taskbarHidden: false },
+      ],
+    },
+  }, context);
   assert.deepEqual(windows.map(({ id, title, processName, focused }) => ({
     id, title, processName, focused,
   })), [{
@@ -989,13 +987,18 @@ test('lists visible native app windows for the window controls', async () => {
     focused: true,
   }]);
   assert.equal(windows[0].icon, 'data:image/png;base64,visible-window');
-  assert.deepEqual(requests.map(({ action }) => action), ['list']);
+  assert.deepEqual(iconRequests.map(({ path: iconPath }) => iconPath), [
+    'C:\\Apps\\visible.exe',
+  ]);
 });
 
-test('reports when hidden-window enumeration is unavailable off Windows', async () => {
+test('rejects native window formatting off Windows', async () => {
   await assert.rejects(
     handleRequest(
-      { method: 'list-hidden-windows' },
+      {
+        method: 'format-native-windows',
+        payload: { windows: [], hidden: true },
+      },
       { projectRoot: 'C:\\Omniscience', platform: 'linux' },
     ),
     /only supported on Windows/,

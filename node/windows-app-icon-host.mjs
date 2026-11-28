@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import readline from 'node:readline';
 import path from 'node:path';
 
-import { normalizeWindowsPath } from './windows-native-host.mjs';
+import normalizeWindowsPath from './normalizeWindowsPath.mjs';
 
 export function startWindowsAppIconHost(projectRoot) {
   const scriptPath = path.join(

@@ -1,13 +1,14 @@
 use windows::Win32::{
     Foundation::{HWND, LPARAM, WPARAM},
     UI::WindowsAndMessaging::{
-        IsWindow, PostMessageW, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, ShowWindowAsync, WM_CLOSE,
+        IsWindow, IsZoomed, PostMessageW, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, ShowWindowAsync,
+        WM_CLOSE,
     },
 };
 
 use crate::windows::native_window_focus::focus_window;
 
-pub(super) fn perform_window_action(hwnd: isize, action: &str, maximize: bool) -> bool {
+pub(super) fn perform_window_action(hwnd: isize, action: &str) -> bool {
     let window = HWND(hwnd as *mut _);
     if !unsafe { IsWindow(Some(window)) }.as_bool() {
         return false;
@@ -21,8 +22,9 @@ pub(super) fn perform_window_action(hwnd: isize, action: &str, maximize: bool) -
             true
         }
         "maximize" => {
+            let maximized = unsafe { IsZoomed(window) }.as_bool();
             unsafe {
-                let _ = ShowWindowAsync(window, if maximize { SW_MAXIMIZE } else { SW_RESTORE });
+                let _ = ShowWindowAsync(window, if maximized { SW_RESTORE } else { SW_MAXIMIZE });
             }
             true
         }

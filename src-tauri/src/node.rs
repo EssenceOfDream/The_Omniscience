@@ -198,10 +198,7 @@ pub(crate) fn start_node_bridge(app: &AppHandle) -> Result<NodeRuntime, String> 
     };
 
     let mut command = Command::new(node_executable);
-    command
-        .arg(script_path)
-        .arg(&project_root)
-        .arg(std::process::id().to_string());
+    command.arg(script_path).arg(&project_root);
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;
@@ -313,14 +310,32 @@ pub(crate) async fn node_request(
     #[cfg(target_os = "windows")]
     if method == "manage-native-window" || method == "manage-hidden-window" {
         return windows_window_management::manage_window(
-            Arc::clone(&state.0),
             &payload,
             method == "manage-hidden-window",
+        );
+    }
+    #[cfg(not(target_os = "windows"))]
+    if method == "manage-native-window" || method == "manage-hidden-window" {
+        return Err("The hidden-windows panel is only supported on Windows".to_string());
+    }
+    #[cfg(target_os = "windows")]
+    if method == "list-native-windows" || method == "list-hidden-windows" {
+        let windows =
+            tauri::async_runtime::spawn_blocking(crate::windows::enumerate_native_windows)
+                .await
+                .map_err(|error| format!("Native window enumeration task failed: {error}"))??;
+        return call_node(
+            Arc::clone(&state.0),
+            "format-native-windows".to_string(),
+            json!({
+                "windows": windows,
+                "hidden": method == "list-hidden-windows",
+            }),
         )
         .await;
     }
     #[cfg(not(target_os = "windows"))]
-    if method == "manage-native-window" || method == "manage-hidden-window" {
+    if method == "list-native-windows" || method == "list-hidden-windows" {
         return Err("The hidden-windows panel is only supported on Windows".to_string());
     }
     #[cfg(target_os = "windows")]
