@@ -7,6 +7,55 @@ using System.Text;
 using System.Threading;
 using Microsoft.Win32;
 
+internal sealed class DragCoalescer
+{
+    private readonly object sync = new object();
+    private int pendingX, pendingY, pendingWidth, pendingHeight;
+    private long pendingGeneration;
+    private bool running = true;
+
+    // Пишется ридером. Дубликаты отбрасываются, чтобы аппликатор не просыпался зря.
+    public void SetPending(int x, int y, int width, int height)
+    {
+        lock (sync) {
+            if (x == pendingX && y == pendingY && width == pendingWidth && height == pendingHeight)
+                return;
+            pendingX = x;
+            pendingY = y;
+            pendingWidth = width;
+            pendingHeight = height;
+            pendingGeneration++;
+            Monitor.Pulse(sync);
+        }
+    }
+
+    public void Stop()
+    {
+        lock (sync) {
+            running = false;
+            Monitor.Pulse(sync);
+        }
+    }
+
+    // Возвращает true, если есть новое состояние, отличное от уже применённого.
+    // Если ридер остановился, но осталось невыполненное состояние — вернёт его один раз
+    // (последний кадр), а затем false.
+    public bool WaitForNext(long appliedGeneration,
+        out int x, out int y, out int width, out int height, out long generation)
+    {
+        lock (sync) {
+            while (running && pendingGeneration == appliedGeneration)
+                Monitor.Wait(sync, 100);
+            x = pendingX;
+            y = pendingY;
+            width = pendingWidth;
+            height = pendingHeight;
+            generation = pendingGeneration;
+            return generation != appliedGeneration;
+        }
+    }
+}
+
 public sealed class OmniWindowInfo
 {
     public string id { get; set; }
@@ -1580,6 +1629,7 @@ public static class OmniWin32
         int width = rect.Right - rect.Left;
         int height = rect.Bottom - rect.Top;
         if (width <= 0 || height <= 0) return null;
+
         int x = rect.Left + width / 2;
         int y = rect.Top + Math.Min(20, Math.Max(1, height / 3));
         if (mode == "resize") {
@@ -1603,17 +1653,21 @@ public static class OmniWin32
         int minWidth = Math.Max(1, (int)Math.Round(120.0 * dpi / 96.0));
         int minHeight = Math.Max(1, (int)Math.Round(80.0 * dpi / 96.0));
         int initialX = rect.Left, initialY = rect.Top, initialWidth = width, initialHeight = height;
-        int lastX = initialX, lastY = initialY, lastWidth = initialWidth, lastHeight = initialHeight;
         int startX = cursor.X, startY = cursor.Y;
         string dragMode = mode, resizeDirection = direction;
 
-        Thread dragThread = new Thread(() => {
+        var coalescer = new DragCoalescer();
+
+        // Reader: высокочастотная выборка курсора. Пишет только «последнюю желаемую»
+        // рамку в coalescer — промежуточные состояния просто перезаписываются.
+        Thread readerThread = new Thread(() => {
             try {
                 while ((GetAsyncKeyState(0x01) & 0x8000) != 0 && IsWindow(window)) {
                     POINT current;
                     if (GetCursorPos(out current)) {
                         int dx = current.X - startX, dy = current.Y - startY;
-                        int nextX = initialX, nextY = initialY, nextWidth = initialWidth, nextHeight = initialHeight;
+                        int nextX = initialX, nextY = initialY;
+                        int nextWidth = initialWidth, nextHeight = initialHeight;
                         if (dragMode == "move") { nextX += dx; nextY += dy; }
                         else if (dragMode == "resize") {
                             if (resizeDirection.IndexOf('n') >= 0) {
@@ -1639,23 +1693,59 @@ public static class OmniWin32
                             Trace.WriteLine(ex);
                             break;
                         }
-                        if (nextX != lastX || nextY != lastY || nextWidth != lastWidth || nextHeight != lastHeight) {
-                            if (SetWindowPos(window, IntPtr.Zero, nextX, nextY, nextWidth, nextHeight, 0x0014)) {
-                                lastX = nextX; lastY = nextY; lastWidth = nextWidth; lastHeight = nextHeight;
-                            }
-                        }
+                        coalescer.SetPending(nextX, nextY, nextWidth, nextHeight);
                     }
-                    Thread.Sleep(10);
+                    Thread.Sleep(8);
                 }
             }
-            finally { lock (ActiveDrags) ActiveDrags.Remove(window); }
+            finally {
+                coalescer.Stop();
+                lock (ActiveDrags) ActiveDrags.Remove(window);
+            }
         });
-        dragThread.IsBackground = true;
+        readerThread.IsBackground = true;
+
+        // Applier: берёт только самое свежее состояние. Пока он занят (acrylic → медленный
+        // SetWindowPos), ридер успевает записать 10–30 новых состояний — они все
+        // перезаписываются, и после возврата из SetWindowPos применяется свежее.
+        // Именно это и есть «очередь с пропускаемыми шагами».
+        // Applier: async SetWindowPos + ограничение частоты кадров.
+        Thread applierThread = new Thread(() => {
+            long appliedGeneration = 0;
+            int lastX = 0, lastY = 0, lastW = 0, lastH = 0;
+            var frameClock = System.Diagnostics.Stopwatch.StartNew();
+            const int minFrameMs = 16;   // ~60 fps; попробуй 8 (~125 fps), если хочется плавнее
+            while (true) {
+                int tx, ty, tw, th;
+                long gen;
+                if (!coalescer.WaitForNext(appliedGeneration, out tx, out ty, out tw, out th, out gen))
+                    break;
+                appliedGeneration = gen;
+                lastX = tx; lastY = ty; lastW = tw; lastH = th;
+                if (!IsWindow(window)) break;
+
+                // SWP_ASYNCWINDOWPOS = 0x4000. Не блокируем аппликатор на message loop владельца.
+                SetWindowPos(window, IntPtr.Zero, tx, ty, tw, th, 0x0014 | 0x4000);
+
+                long elapsed = frameClock.ElapsedMilliseconds;
+                if (elapsed < minFrameMs)
+                    Thread.Sleep((int)(minFrameMs - elapsed));
+                frameClock.Restart();
+            }
+            // Финальный синхронный флаш: гарантируем, что последняя позиция применена,
+            // а не осталась в очереди async-запросов.
+            if (IsWindow(window) && lastW > 0) {
+                SetWindowPos(window, IntPtr.Zero, lastX, lastY, lastW, lastH, 0x0014);
+            }
+        });
+        applierThread.IsBackground = true;
+
         lock (ActiveDrags) {
             if (ActiveDrags.ContainsKey(window)) return null;
-            ActiveDrags[window] = dragThread;
+            ActiveDrags[window] = readerThread;
         }
-        dragThread.Start();
+        readerThread.Start();
+        applierThread.Start();
         return new {
             x = rect.Left, y = rect.Top, width, height,
             cursorX = cursor.X, cursorY = cursor.Y, nativeDrag = true

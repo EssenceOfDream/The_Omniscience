@@ -33,6 +33,7 @@ export default defineConfig(() => ({
         overview: path.resolve(configDir, "overview.html"),
         windowSettings: path.resolve(configDir, "window-settings.html"),
         decoration: path.resolve(configDir, 'decoration.html'),
+        underlay: path.resolve(configDir, 'underlay.html'),
       },
     },
   },

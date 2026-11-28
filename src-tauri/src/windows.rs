@@ -81,8 +81,9 @@ fn popup_window_handler(
                 .title(title)
                 .devtools(true)
                 .decorations(false)
+                .resizable(false)
                 .transparent(true)
-                .effects(window_backdrop_effects())
+                //.effects(window_backdrop_effects())
                 .initialization_script(initialization_script)
                 .on_new_window(popup_window_handler(app.clone()))
                 .on_document_title_changed(|window, title| {
@@ -94,15 +95,49 @@ fn popup_window_handler(
         match builder.build() {
             Ok(window) => {
                 let event_app = app_handle.clone();
-                window.on_window_event(move |event| {
-                    if matches!(event, WindowEvent::Destroyed | WindowEvent::Focused(_)) {
+                let window_label = label.clone();
+                window.on_window_event(move |event| match event {
+                    WindowEvent::Destroyed => {
+                        close_decoration(&event_app, &window_label);
+                        close_underlay(&event_app, &window_label);
                         if let Err(error) = event_app.emit("managed-windows-changed", ()) {
                             eprintln!(
                                 "[popup] could not notify workspace about window changes: {error}"
                             );
                         }
                     }
+                    WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
+                        if let Err(error) = sync_decoration_bounds(&event_app, &window_label) {
+                            eprintln!(
+                                "[popup] decoration sync failed for {window_label}: {error}"
+                            );
+                        }
+                        if let Err(error) = sync_underlay_bounds(&event_app, &window_label) {   // <— добавь
+                            eprintln!("[popup] underlay sync failed for {window_label}: {error}");
+                        }
+                    }
+                    WindowEvent::Focused(_) => {
+                        let _ = sync_decoration_bounds(&event_app, &window_label);
+                        let _ = sync_underlay_bounds(&event_app, &window_label);
+                        if let Err(error) = event_app.emit("managed-windows-changed", ()) {
+                            eprintln!(
+                                "[popup] could not notify workspace about window changes: {error}"
+                            );
+                        }
+                    }
+                    _ => {}
                 });
+
+                // Ручка-декорация для попапа.
+                if let Err(error) = build_decoration_window(&app_handle, &label) {
+                    eprintln!("[popup] could not create decoration for {label}: {error}");
+                }
+
+                // Подложка под окно и его заголовок.
+                if let Err(error) = build_underlay_window(&app_handle, &label) {
+                    eprintln!("[popup] could not create underlay for {label}: {error}");
+                }
+
                 if let Err(error) = app_handle.emit("managed-windows-changed", ()) {
                     eprintln!("[popup] could not notify workspace about the new window: {error}");
                 }
@@ -131,6 +166,7 @@ fn configure_overlay_builder<'a>(
         .always_on_top(true)
         .transparent(true)
         .shadow(false)
+        .effects(window_backdrop_effects())//должно быть у всех оверлеев
 }
 
 fn build_overview_window(app: &AppHandle, geometry: WorkspaceGeometry) -> Result<(), String> {
@@ -153,7 +189,7 @@ fn build_overview_window(app: &AppHandle, geometry: WorkspaceGeometry) -> Result
     .focused(false)
     .visible(false)
     .initialization_script(initialization_script)
-    .effects(window_backdrop_effects());
+    ;
 
     let overview = configure_overlay_builder(builder, bounds)
         .build()
@@ -298,11 +334,11 @@ fn build_decoration_window(app: &AppHandle, main_label: &str) -> Result<WebviewW
 
     let scale_factor = main.scale_factor().map_err(|e| e.to_string())?;
     let position = main
-        .outer_position()
+        .inner_position()
         .map_err(|e| e.to_string())?
         .to_logical::<f64>(scale_factor);
     let size = main
-        .outer_size()
+        .inner_size()
         .map_err(|e| e.to_string())?
         .to_logical::<f64>(scale_factor);
 
@@ -338,7 +374,7 @@ fn build_decoration_window(app: &AppHandle, main_label: &str) -> Result<WebviewW
     .parent(&main)
     .map_err(|e| format!("Could not attach decoration to {main_label}: {e}"))?
     .initialization_script(format!("{chrome}{bootstrap}"))
-    .effects(window_backdrop_effects())
+    //.effects(window_backdrop_effects())
     .build()
     .map_err(|e| format!("Could not create decoration for {main_label}: {e}"))?;
 
@@ -377,26 +413,42 @@ fn sync_decoration_bounds(app: &AppHandle, main_label: &str) -> Result<(), Strin
 
     let scale_factor = main.scale_factor().map_err(|e| e.to_string())?;
     let position = main
-        .outer_position()
+        .inner_position()
         .map_err(|e| e.to_string())?
         .to_logical::<f64>(scale_factor);
     let size = main
-        .outer_size()
+        .inner_size()
         .map_err(|e| e.to_string())?
         .to_logical::<f64>(scale_factor);
 
-    decoration
-        .set_position(tauri::Position::Logical(tauri::LogicalPosition::new(
-            position.x,
-            position.y + DECORATION_Y_OFFSET,
-        )))
-        .map_err(|e| e.to_string())?;
-    decoration
-        .set_size(tauri::Size::Logical(tauri::LogicalSize::new(
-            size.width,
-            DECORATION_HEIGHT,
-        )))
-        .map_err(|e| e.to_string())?;
+    let target_position = tauri::LogicalPosition::new(
+        position.x,
+        position.y + DECORATION_Y_OFFSET,
+    );
+    let current_position = decoration
+        .inner_position()
+        .map_err(|e| e.to_string())?
+        .to_logical::<f64>(scale_factor);
+    if (current_position.x - target_position.x).abs() > 0.25
+        || (current_position.y - target_position.y).abs() > 0.25
+    {
+        decoration
+            .set_position(tauri::Position::Logical(target_position))
+            .map_err(|e| e.to_string())?;
+    }
+
+    let target_size = tauri::LogicalSize::new(size.width, DECORATION_HEIGHT);
+    let current_size = decoration
+        .inner_size()
+        .map_err(|e| e.to_string())?
+        .to_logical::<f64>(scale_factor);
+    if (current_size.width - target_size.width).abs() > 0.25
+        || (current_size.height - target_size.height).abs() > 0.25
+    {
+        decoration
+            .set_size(tauri::Size::Logical(target_size))
+            .map_err(|e| e.to_string())?;
+    }
 
     if !decoration.is_visible().unwrap_or(false) {
         let _ = decoration.show();
@@ -406,6 +458,160 @@ fn sync_decoration_bounds(app: &AppHandle, main_label: &str) -> Result<(), Strin
 
 fn close_decoration(app: &AppHandle, main_label: &str) {
     if let Some(w) = app.get_webview_window(&decoration_label(main_label)) {
+        let _ = w.close();
+    }
+}
+
+// ============================================================
+// Underlay system (подложка под окно + его заголовок)
+// ============================================================
+
+const UNDERLAY_LABEL_PREFIX: &str = "underlay-";
+
+fn underlay_label(main: &str) -> String {
+    format!("{UNDERLAY_LABEL_PREFIX}{main}")
+}
+
+/// Считает прямоугольник, который должен покрывать окно + его заголовок.
+/// Возвращает (x, y, width, height) в логических координатах.
+fn underlay_bounds(
+    app: &AppHandle,
+    main_label: &str,
+) -> Result<Option<(f64, f64, f64, f64)>, String> {
+    let Some(main) = app.get_webview_window(main_label) else {
+        return Ok(None);
+    };
+
+    let has_decoration = app
+        .get_webview_window(&decoration_label(main_label))
+        .is_some();
+
+    let scale_factor = main.scale_factor().map_err(|e| e.to_string())?;
+    let position = main
+        .inner_position()
+        .map_err(|e| e.to_string())?
+        .to_logical::<f64>(scale_factor);
+    let size = main
+        .inner_size()
+        .map_err(|e| e.to_string())?
+        .to_logical::<f64>(scale_factor);
+
+    let bounds = if has_decoration {
+        (
+            position.x,
+            position.y + DECORATION_Y_OFFSET,
+            size.width,
+            size.height - DECORATION_Y_OFFSET,
+        )
+    } else {
+        (position.x, position.y, size.width, size.height)
+    };
+
+    Ok(Some(bounds))
+}
+
+fn build_underlay_window(app: &AppHandle, main_label: &str) -> Result<WebviewWindow, String> {
+    let Some((x, y, width, height)) = underlay_bounds(app, main_label)? else {
+        return Err(format!("Main window {main_label} not found"));
+    };
+
+    let label = underlay_label(main_label);
+    if app.get_webview_window(&label).is_some() {
+        return Err(format!("Underlay for {main_label} already exists"));
+    }
+
+    let bootstrap = format!(
+        "window.__OMNI_UNDERLAY__ = {{mainLabel: {}}};",
+        serde_json::to_string(main_label).map_err(|e| e.to_string())?,
+    );
+    let theme_settings = current_theme_settings(app)?;
+    let chrome = window_chrome_initialization_script(&theme_settings, "shell")?;
+
+    let underlay = WebviewWindowBuilder::new(
+        app,
+        label,
+        WebviewUrl::App(PathBuf::from("underlay.html")),
+    )
+    .title("")
+    .position(x, y)
+    .inner_size(width, height)
+    .decorations(false)
+    .resizable(false)
+    .minimizable(false)
+    .maximizable(false)
+    .skip_taskbar(true)
+    .transparent(true)
+    .shadow(false)
+    .focused(false)
+    .visible(false)
+    .always_on_bottom(true)
+    .initialization_script(format!("{chrome}{bootstrap}"))
+    .effects(window_backdrop_effects())//здесь реально надо
+    .build()
+    .map_err(|e| format!("Could not create underlay for {main_label}: {e}"))?;
+
+    // Подложка чисто декоративная — клики по ней не перехватываем.
+    let _ = underlay.set_ignore_cursor_events(true);
+
+    underlay
+        .show()
+        .map_err(|e| format!("Could not show underlay for {main_label}: {e}"))?;
+    Ok(underlay)
+}
+
+fn sync_underlay_bounds(app: &AppHandle, main_label: &str) -> Result<(), String> {
+    let Some(underlay) = app.get_webview_window(&underlay_label(main_label)) else {
+        return Ok(());
+    };
+    let Some(main) = app.get_webview_window(main_label) else {
+        return Ok(());
+    };
+
+    if main.is_minimized().unwrap_or(false) {
+        let _ = underlay.hide();
+        return Ok(());
+    }
+
+    let Some((x, y, width, height)) = underlay_bounds(app, main_label)? else {
+        return Ok(());
+    };
+
+    let scale_factor = main.scale_factor().map_err(|e| e.to_string())?;
+
+    let target_position = tauri::LogicalPosition::new(x, y);
+    let current_position = underlay
+        .inner_position()
+        .map_err(|e| e.to_string())?
+        .to_logical::<f64>(scale_factor);
+    if (current_position.x - target_position.x).abs() > 0.25
+        || (current_position.y - target_position.y).abs() > 0.25
+    {
+        underlay
+            .set_position(tauri::Position::Logical(target_position))
+            .map_err(|e| e.to_string())?;
+    }
+
+    let target_size = tauri::LogicalSize::new(width, height);
+    let current_size = underlay
+        .inner_size()
+        .map_err(|e| e.to_string())?
+        .to_logical::<f64>(scale_factor);
+    if (current_size.width - target_size.width).abs() > 0.25
+        || (current_size.height - target_size.height).abs() > 0.25
+    {
+        underlay
+            .set_size(tauri::Size::Logical(target_size))
+            .map_err(|e| e.to_string())?;
+    }
+
+    if !underlay.is_visible().unwrap_or(false) {
+        let _ = underlay.show();
+    }
+    Ok(())
+}
+
+fn close_underlay(app: &AppHandle, main_label: &str) {
+    if let Some(w) = app.get_webview_window(&underlay_label(main_label)) {
         let _ = w.close();
     }
 }
@@ -569,7 +775,7 @@ pub(crate) async fn open_window_settings(app: AppHandle, label: String) -> Resul
     .initialization_script(format!(
         "{initialization_script}window.__OMNI_WINDOW_SETTINGS_TARGET__ = {script_value};"
     ))
-    .effects(window_backdrop_effects())
+    //.effects(window_backdrop_effects())
     .build()
     .map_err(|error| format!("Could not create window settings: {error}"))?;
     set_windows_shell_layer(&app, &settings, "top")
@@ -792,10 +998,7 @@ pub(crate) async fn open_program(
         .and_then(Value::as_str)
         .ok_or_else(|| "Program launch data has no program type".to_string())?;
 
-    // Ручку-декорацию вешаем только на обычные окна.
-    // power-menu — оверлей, extension_popup — попап, их не декорируем.
-    let need_decoration =
-        !(kind == "componentapp" && name == "power-menu") && kind != "extension_popup";
+    let need_decoration = !(kind == "componentapp" && name == "power-menu");
 
     let (label, builder) = if kind == "componentapp" {
         let app_path = result
@@ -817,7 +1020,7 @@ pub(crate) async fn open_program(
         )
         .title(name)
         .devtools(true)
-        .effects(window_backdrop_effects())
+        //.effects(window_backdrop_effects())
         .initialization_script(script)
         .on_new_window(popup_window_handler(app.clone()));
 
@@ -878,8 +1081,9 @@ pub(crate) async fn open_program(
             .devtools(true)
             .inner_size(width, height)
             .decorations(false)
+            .resizable(false)
             .transparent(true)
-            .effects(window_backdrop_effects())
+            //.effects(window_backdrop_effects())
             .initialization_script(initialization_script)
             .on_new_window(popup_window_handler(app.clone()));
         (label, builder)
@@ -897,10 +1101,13 @@ pub(crate) async fn open_program(
             .insert(label.clone(), icon);
     }
 
-    // Открываем окно-ручку поверх главного (если нужно)
+    // Открываем окно-ручку поверх главного и подложку под окно+заголовок (если нужно)
     if need_decoration {
         if let Err(error) = build_decoration_window(&app, &label) {
             eprintln!("[decoration] could not create decoration for {label}: {error}");
+        }
+        if let Err(error) = build_underlay_window(&app, &label) {
+            eprintln!("[underlay] could not create underlay for {label}: {error}");
         }
     }
 
@@ -916,6 +1123,7 @@ pub(crate) async fn open_program(
             }
             if has_decoration {
                 close_decoration(&app_handle, &window_label);
+                close_underlay(&app_handle, &window_label);
             }
             let _ = app_handle.emit("managed-windows-changed", ());
         }
@@ -924,11 +1132,15 @@ pub(crate) async fn open_program(
                 if let Err(error) = sync_decoration_bounds(&app_handle, &window_label) {
                     eprintln!("[decoration] sync failed for {window_label}: {error}");
                 }
+                if let Err(error) = sync_underlay_bounds(&app_handle, &window_label) {   // <— добавь
+                    eprintln!("[underlay] sync failed for {window_label}: {error}");
+                }
             }
         }
         WindowEvent::Focused(_) => {
             if has_decoration {
                 let _ = sync_decoration_bounds(&app_handle, &window_label);
+                let _ = sync_underlay_bounds(&app_handle, &window_label);
             }
             let _ = app_handle.emit("managed-windows-changed", ());
         }

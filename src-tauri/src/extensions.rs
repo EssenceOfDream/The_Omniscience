@@ -188,16 +188,20 @@ fn is_webapp_storage_window(label: &str, url: &tauri::Url) -> bool {
     has_webapp_label && matches!(url.scheme(), "http" | "https")
 }
 
+fn is_shell_storage_window(label: &str) -> bool {
+    matches!(
+        label,
+        "desktop" | "panel" | "controls" | "overview" | "window-settings"
+    ) || label.starts_with("component-")
+        || label.starts_with("decoration-")
+}
+
 pub(super) fn validate_extension_storage_window(
     window: &WebviewWindow,
     extension_id: &str,
 ) -> Result<(), String> {
     let label = window.label();
-    if matches!(
-        label,
-        "desktop" | "panel" | "controls" | "overview" | "window-settings"
-    ) || label.starts_with("component-")
-    {
+    if is_shell_storage_window(label) {
         return Ok(());
     }
 
@@ -230,7 +234,8 @@ pub(super) fn validate_extension_storage_window(
 mod tests {
     use super::{
         build_extension_initialization_script, extension_popup_launch_data,
-        extension_target_for_webview, is_webapp_storage_window, list_extensions,
+        extension_target_for_webview, is_shell_storage_window, is_webapp_storage_window,
+        list_extensions,
     };
 
     #[test]
@@ -318,6 +323,22 @@ mod tests {
                 }
             ])
         );
+    }
+
+    #[test]
+    fn shell_and_decoration_windows_have_extension_storage_access() {
+        for label in [
+            "desktop",
+            "panel",
+            "controls",
+            "overview",
+            "window-settings",
+            "component-settings",
+            "decoration-component-1",
+            "decoration-program-1",
+        ] {
+            assert!(is_shell_storage_window(label), "{label}");
+        }
     }
 
     #[test]

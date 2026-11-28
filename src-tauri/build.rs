@@ -101,6 +101,18 @@ fn generate_embedded_runtime(manifest_dir: &Path, output_dir: &Path) {
 }
 
 fn main() {
+    #[cfg(target_os = "windows")]
+    {
+        println!("cargo:rerun-if-changed=app.manifest");
+        tauri_build::try_build(
+            tauri_build::Attributes::new().windows_attributes(
+                tauri_build::WindowsAttributes::new()
+                    .app_manifest(include_str!("app.manifest")),
+            ),
+        )
+        .expect("failed to run tauri-build");
+    }
+    #[cfg(not(target_os = "windows"))]
     tauri_build::build();
     let manifest_dir = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap());
     let project_root = manifest_dir
