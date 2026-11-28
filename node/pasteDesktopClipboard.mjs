@@ -1,16 +1,27 @@
 import path from 'node:path';
 import { constants as fsConstants } from 'node:fs';
-import { lstat, copyFile, cp, rename, rm, stat } from 'node:fs/promises';
-import absoluteDirectory from './absoluteDirectory.mjs';
+import { lstat, copyFile, cp, rename, rm } from 'node:fs/promises';
 import isPathInside from './isPathInside.mjs';
 import getDesktopClipboard from './getDesktopClipboard.mjs';
-import getWindowsNativeHost from './getWindowsNativeHost.mjs';
+import validatePasteDestination from './validatePasteDestination.mjs';
 import { state } from './state.mjs';
 
-export default async function (payload, context) {
-  const directory = absoluteDirectory({ path: payload?.dir });
-  if (!(await stat(directory)).isDirectory()) throw new Error('Paste destination is not a directory');
-  const clipboard = await getDesktopClipboard(context);
+export default async function (payload, clipboardOverride) {
+  const directory = await validatePasteDestination(payload);
+  let clipboard;
+  if (clipboardOverride === undefined) {
+    clipboard = await getDesktopClipboard();
+  } else {
+    if (!clipboardOverride
+      || !Array.isArray(clipboardOverride.paths)
+      || clipboardOverride.paths.some((source) => typeof source !== 'string')
+      || typeof clipboardOverride.isCut !== 'boolean') {
+      throw new Error('Invalid Windows file clipboard snapshot');
+    }
+    state.desktopClipboardPaths = [...clipboardOverride.paths];
+    state.desktopCutPaths = clipboardOverride.isCut ? [...state.desktopClipboardPaths] : [];
+    clipboard = clipboardOverride;
+  }
   const clipboardPaths = clipboard.paths;
   const isCut = clipboard.isCut;
   if (clipboardPaths.length === 0) return { success: false, error: 'empty_clipboard', results: [] };
@@ -56,15 +67,6 @@ export default async function (payload, context) {
     const failedSources = new Set(results.filter((result) => !result.success).map((result) => result.source));
     state.desktopClipboardPaths = clipboardPaths.filter((source) => failedSources.has(source));
     state.desktopCutPaths = [...state.desktopClipboardPaths];
-    if ((typeof context === 'string' ? null : context.platform ?? process.platform) === 'win32') {
-      const nativeResult = await getWindowsNativeHost(context).request(
-        state.desktopClipboardPaths.length > 0 ? 'set-file-clipboard' : 'clear-file-clipboard',
-        state.desktopClipboardPaths.length > 0
-          ? { paths: state.desktopClipboardPaths, isCut: true }
-          : {},
-      );
-      if (nativeResult !== true) throw new Error('Could not update the Windows file clipboard');
-    }
   }
   return {
     success: results.every((result) => result.success),

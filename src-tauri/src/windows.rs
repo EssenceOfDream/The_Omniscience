@@ -31,9 +31,13 @@ use crate::{
 mod explorer_fullscreen;
 #[cfg(target_os = "windows")]
 mod fullscreen_monitor_bounds;
+#[cfg(target_os = "windows")]
+mod primary_taskbar_height;
 
 #[cfg(target_os = "windows")]
 pub(crate) use explorer_fullscreen::is_foreground_fullscreen_on_taskbar_monitor;
+#[cfg(target_os = "windows")]
+pub(crate) use primary_taskbar_height::primary_taskbar_height;
 
 static PROGRAM_WINDOW_ID: AtomicU64 = AtomicU64::new(1);
 static POPUP_WINDOW_ID: AtomicU64 = AtomicU64::new(1);

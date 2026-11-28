@@ -8,7 +8,7 @@ use std::{
     time::Duration,
 };
 
-use serde_json::{Value, json};
+use serde_json::json;
 use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 
 use crate::{
@@ -536,19 +536,13 @@ pub(crate) fn configure_workspace_windows(
         .eval(&initialization_script)
         .map_err(|error| format!("Could not apply Omni Theme to the desktop: {error}"))?;
 
-    let node_bridge = app.state::<NodeBridge>();
-    let mut runtime = node_bridge
-        .0
-        .lock()
-        .map_err(|_| "Node.js sidecar lock is unavailable".to_string())?;
     #[cfg(target_os = "windows")]
     let taskbar_height = workspace_taskbar_height(
-        request_node(&mut runtime, "explorer-shell-status", json!({})),
+        crate::windows::primary_taskbar_height(),
         scale_factor,
     );
     #[cfg(not(target_os = "windows"))]
     let taskbar_height = 0.0;
-    drop(runtime);
 
     let geometry = calculate_workspace_geometry(screen, taskbar_height);
     apply_window_bounds(&desktop, geometry.screen, "desktop")?;
@@ -633,20 +627,16 @@ pub(crate) fn configure_workspace_windows(
 }
 
 #[cfg(target_os = "windows")]
-pub(crate) fn workspace_taskbar_height(status: Result<Value, String>, scale_factor: f64) -> f64 {
-    let height = status.and_then(|status| {
-        status
-            .get("taskbarBounds")
-            .and_then(|bounds| bounds.get("height"))
-            .and_then(Value::as_f64)
-            .filter(|height| *height > 0.0)
-            .ok_or_else(|| "Windows did not report the primary taskbar bounds".to_string())
-    });
-
-    match height {
-        Ok(height) if scale_factor.is_finite() && scale_factor > 0.0 => height / scale_factor,
+pub(crate) fn workspace_taskbar_height(
+    taskbar_height: Result<Option<i32>, String>,
+    scale_factor: f64,
+) -> f64 {
+    match taskbar_height {
+        Ok(Some(height)) if height > 0 && scale_factor.is_finite() && scale_factor > 0.0 => {
+            f64::from(height) / scale_factor
+        }
         Ok(_) => {
-            eprintln!("[workspace] invalid monitor scale factor; using zero taskbar offset");
+            eprintln!("[workspace] invalid or unavailable taskbar bounds; using zero taskbar offset");
             0.0
         }
         Err(error) => {
@@ -684,22 +674,18 @@ pub(crate) fn set_controls_cross_mode(
 #[cfg(all(test, target_os = "windows"))]
 mod workspace_tests {
     use super::workspace_taskbar_height;
-    use serde_json::json;
 
     #[test]
-    fn taskbar_status_failures_do_not_prevent_workspace_startup() {
+    fn taskbar_bounds_failures_do_not_prevent_workspace_startup() {
         assert_eq!(
-            workspace_taskbar_height(
-                Ok(json!({ "taskbarBounds": { "height": 40.0 } })),
-                2.0,
-            ),
+            workspace_taskbar_height(Ok(Some(40)), 2.0),
             20.0
         );
         assert_eq!(
             workspace_taskbar_height(Err("native request timed out".to_string()), 2.0),
             0.0
         );
-        assert_eq!(workspace_taskbar_height(Ok(json!({})), 2.0), 0.0);
+        assert_eq!(workspace_taskbar_height(Ok(None), 2.0), 0.0);
     }
 
 }

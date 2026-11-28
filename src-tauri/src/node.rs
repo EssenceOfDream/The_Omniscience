@@ -21,6 +21,8 @@ mod open_file_path;
 mod open_with;
 mod reveal_file_path;
 mod windows_everything;
+#[cfg(target_os = "windows")]
+mod windows_file_clipboard;
 mod windows_settings;
 mod windows_uwp;
 
@@ -306,6 +308,12 @@ pub(crate) async fn node_request(
     method: String,
     payload: Value,
 ) -> Result<Value, String> {
+    #[cfg(target_os = "windows")]
+    if let Some(result) =
+        windows_file_clipboard::dispatch(&method, &payload, Arc::clone(&state.0)).await?
+    {
+        return Ok(result);
+    }
     if let Some(result) = filesystem::dispatch(&method, &payload)? {
         return Ok(result);
     }
@@ -327,8 +335,12 @@ pub(crate) async fn node_request(
             }
         }
     }
-    if method == "prepare-program-window-drag" {
-        return Err("This internal window drag method is not directly available".to_string());
+    if method == "prepare-program-window-drag"
+        || method == "paste-files-with-clipboard"
+        || method == "validate-paste-destination"
+        || method == "validate-file-clipboard-paths"
+    {
+        return Err("This internal method is not directly available".to_string());
     }
     match method.as_str() {
         "open-path" => return open_file_path::open_file_path(&app, &payload),

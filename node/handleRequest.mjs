@@ -9,7 +9,6 @@ import listNativeWindows from './listNativeWindows.mjs';
 import manageHiddenWindow from './manageHiddenWindow.mjs';
 import manageNativeWindow from './manageNativeWindow.mjs';
 import prepareNativeWindowDrag from './prepareNativeWindowDrag.mjs';
-import getExplorerShellStatus from './getExplorerShellStatus.mjs';
 import setShellWindowLayer from './setShellWindowLayer.mjs';
 import setShellPanelDock from './setShellPanelDock.mjs';
 import removeShellPanelDock from './removeShellPanelDock.mjs';
@@ -18,6 +17,8 @@ import getDesktopClipboard from './getDesktopClipboard.mjs';
 import pasteDesktopClipboard from './pasteDesktopClipboard.mjs';
 import getWindowsNativeHost from './getWindowsNativeHost.mjs';
 import getWindowsIcons from './getWindowsIcons.mjs';
+import validatePasteDestination from './validatePasteDestination.mjs';
+import validateExistingPaths from './validateExistingPaths.mjs';
 import { state } from './state.mjs';
 
 export default async function (request, context) {
@@ -113,9 +114,6 @@ export default async function (request, context) {
       nativeDrag: Boolean(result.nativeDrag),
     };
   }
-  if (request?.method === 'explorer-shell-status') {
-    return getExplorerShellStatus(context);
-  }
   if (request?.method === 'set-shell-window-layer') {
     return setShellWindowLayer(request.payload, context);
   }
@@ -129,26 +127,27 @@ export default async function (request, context) {
     return setDesktopClipboard(
       request.payload,
       request.method === 'cut-files' ? 'cut' : 'copy',
-      context,
     );
   }
   if (request?.method === 'paste-files') {
-    return pasteDesktopClipboard(request.payload, context);
+    return pasteDesktopClipboard(request.payload);
+  }
+  if (request?.method === 'paste-files-with-clipboard') {
+    return pasteDesktopClipboard(request.payload, request.payload?.clipboard);
+  }
+  if (request?.method === 'validate-paste-destination') {
+    await validatePasteDestination(request.payload);
+    return true;
+  }
+  if (request?.method === 'validate-file-clipboard-paths') {
+    return validateExistingPaths(request.payload?.paths);
   }
   if (request?.method === 'get-cut-paths') {
-    await getDesktopClipboard(context);
+    await getDesktopClipboard();
     return [...state.desktopCutPaths];
   }
   if (request?.method === 'clear-cut') {
-    const clipboard = await getDesktopClipboard(context);
-    const platform = typeof context === 'string' ? null : context.platform ?? process.platform;
-    if (platform === 'win32' && clipboard.paths.length > 0) {
-      const result = await getWindowsNativeHost(context).request('set-file-clipboard', {
-        paths: clipboard.paths,
-        isCut: false,
-      });
-      if (result !== true) throw new Error('Could not clear the Windows cut state');
-    }
+    await getDesktopClipboard();
     state.desktopCutPaths = [];
     return { success: true };
   }

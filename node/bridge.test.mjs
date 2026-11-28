@@ -827,48 +827,32 @@ test('copies, cuts, and pastes desktop files without overwriting existing entrie
   }
 });
 
-test('uses the Windows file clipboard for desktop copy and paste', async () => {
+test('pastes from a Rust-provided Windows file clipboard snapshot', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'omni-desktop-os-clipboard-'));
   const source = path.join(root, 'source.txt');
   const destination = path.join(root, 'destination');
-  const nativeRequests = [];
-  let clipboard = { paths: [], isCut: false };
   const context = {
     platform: 'win32',
     projectRoot: root,
     nativeWindowHost: {
-      async request(action, payload = {}) {
-        nativeRequests.push({ action, payload });
-        if (action === 'set-file-clipboard') {
-          clipboard = { paths: payload.paths, isCut: payload.isCut };
-          return true;
-        }
-        if (action === 'get-file-clipboard') return clipboard;
-        if (action === 'clear-file-clipboard') {
-          clipboard = { paths: [], isCut: false };
-          return true;
-        }
-        throw new Error(`Unexpected native action: ${action}`);
+      async request() {
+        throw new Error('Windows clipboard access must be handled by Rust');
       },
     },
   };
   try {
     await writeFile(source, 'clipboard');
     await mkdir(destination);
-    await handleRequest({ method: 'cut-files', payload: { paths: [source] } }, context);
-    assert.deepEqual(clipboard, { paths: [source], isCut: true });
-    assert.deepEqual(await handleRequest({ method: 'get-cut-paths' }, context), [source]);
-
-    const result = await handleRequest({ method: 'paste-files', payload: { dir: destination } }, context);
+    const result = await handleRequest({
+      method: 'paste-files-with-clipboard',
+      payload: {
+        dir: destination,
+        clipboard: { paths: [source], isCut: true },
+      },
+    }, context);
     assert.equal(result.success, true);
     assert.equal(await readFile(path.join(destination, 'source.txt'), 'utf8'), 'clipboard');
-    assert.equal(clipboard.isCut, false);
-    assert.deepEqual(nativeRequests.map(({ action }) => action), [
-      'set-file-clipboard',
-      'get-file-clipboard',
-      'get-file-clipboard',
-      'clear-file-clipboard',
-    ]);
+    assert.deepEqual(result.cutPaths, []);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
