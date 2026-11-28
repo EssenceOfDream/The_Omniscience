@@ -350,8 +350,7 @@ pub(crate) async fn node_request(
             }
         }
     }
-    if method == "prepare-program-window-drag"
-        || method == "paste-files-with-clipboard"
+    if method == "paste-files-with-clipboard"
         || method == "validate-paste-destination"
         || method == "validate-file-clipboard-paths"
     {

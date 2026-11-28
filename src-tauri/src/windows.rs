@@ -38,6 +38,8 @@ mod panel_dock;
 #[cfg(target_os = "windows")]
 mod primary_taskbar_height;
 #[cfg(target_os = "windows")]
+mod program_window_drag;
+#[cfg(target_os = "windows")]
 mod shell_window_layer;
 
 #[cfg(target_os = "windows")]
@@ -56,8 +58,7 @@ fn is_supported_popup_url(url: &tauri::Url) -> bool {
     matches!(url.scheme(), "http" | "https") || (url.scheme() == "about" && url.path() == "blank")
 }
 
-/// Root-окно: полностью прозрачный, невидимый контейнер-владелец, под которым
-/// строятся underlay и main-окно.
+/// Root-окно владеет прозрачной подложкой, а подложка — окном содержимого.
 fn root_label(main_label: &str) -> String {
     format!("root-{main_label}")
 }
@@ -139,6 +140,14 @@ fn popup_window_handler(
                 return NewWindowResponse::Deny;
             }
         };
+        let underlay = match build_underlay_window(&app, &label, &root, (0.0, 0.0, 1.0, 1.0)) {
+            Ok(underlay) => Some(underlay),
+            Err(error) => {
+                eprintln!("[popup] could not create underlay for {label}: {error}");
+                None
+            }
+        };
+        let owner = underlay.as_ref().unwrap_or(&root);
 
         let builder = WebviewWindowBuilder::new(
             &app,
@@ -158,12 +167,13 @@ fn popup_window_handler(
                 eprintln!("[popup] could not update window title: {error}");
             }
         })
-        .parent(&root);
+        .parent(owner);
 
         let builder = match builder {
             Ok(builder) => builder,
             Err(error) => {
-                eprintln!("[popup] could not attach popup {label} to root: {error}");
+                eprintln!("[popup] could not attach popup {label} to its owner: {error}");
+                close_underlay(&app, &label);
                 let _ = root.close();
                 return NewWindowResponse::Deny;
             }
@@ -216,9 +226,10 @@ fn popup_window_handler(
                     eprintln!("[popup] could not create decoration for {label}: {error}");
                 }
 
-                // Подложка под окно и его заголовок — owned от root.
-                if let Err(error) = build_underlay_window(&app_handle, &label, &root) {
-                    eprintln!("[popup] could not create underlay for {label}: {error}");
+                if underlay.is_some() {
+                    if let Err(error) = sync_underlay_bounds(&app_handle, &label) {
+                        eprintln!("[popup] underlay sync failed for {label}: {error}");
+                    }
                 }
 
                 if let Err(error) = app_handle.emit("managed-windows-changed", ()) {
@@ -228,6 +239,7 @@ fn popup_window_handler(
             }
             Err(error) => {
                 eprintln!("[popup] could not create window for {url}: {error}");
+                close_underlay(&app_handle, &label);
                 let _ = root.close();
                 NewWindowResponse::Deny
             }
@@ -591,10 +603,9 @@ fn build_underlay_window(
     app: &AppHandle,
     main_label: &str,
     root: &WebviewWindow,
+    bounds: (f64, f64, f64, f64),
 ) -> Result<WebviewWindow, String> {
-    let Some((x, y, width, height)) = underlay_bounds(app, main_label)? else {
-        return Err(format!("Main window {main_label} not found"));
-    };
+    let (x, y, width, height) = bounds;
 
     let label = underlay_label(main_label);
     if app.get_webview_window(&label).is_some() {
@@ -624,7 +635,7 @@ fn build_underlay_window(
     .transparent(true)
     .shadow(false)
     .focused(false)
-    .visible(false)
+    .visible(true)
     .parent(root)
     .map_err(|e| format!("Could not attach underlay for {main_label} to root: {e}"))?
     .initialization_script(format!("{chrome}{bootstrap}"))
@@ -633,10 +644,6 @@ fn build_underlay_window(
     .map_err(|e| format!("Could not create underlay for {main_label}: {e}"))?;
 
     let _ = underlay.set_ignore_cursor_events(true);
-
-    underlay
-        .show()
-        .map_err(|e| format!("Could not show underlay for {main_label}: {e}"))?;
     Ok(underlay)
 }
 
@@ -715,20 +722,20 @@ pub(crate) fn decoration_close(app: AppHandle, main_label: String) -> Result<(),
 }
 
 #[tauri::command]
-pub(crate) async fn decoration_start_move(
+pub(crate) fn decoration_start_move(
     app: AppHandle,
     main_label: String,
 ) -> Result<Value, String> {
-    prepare_program_window_drag(app, main_label, "move".to_string(), None).await
+    prepare_program_window_drag(app, main_label, "move".to_string(), None)
 }
 
 #[tauri::command]
-pub(crate) async fn decoration_start_resize(
+pub(crate) fn decoration_start_resize(
     app: AppHandle,
     main_label: String,
     direction: String,
 ) -> Result<Value, String> {
-    prepare_program_window_drag(app, main_label, "resize".to_string(), Some(direction)).await
+    prepare_program_window_drag(app, main_label, "resize".to_string(), Some(direction))
 }
 
 #[tauri::command]
@@ -743,7 +750,7 @@ pub(crate) fn decoration_state(app: AppHandle, main_label: String) -> Result<Val
 }
 
 #[tauri::command]
-pub(crate) async fn prepare_program_window_drag(
+pub(crate) fn prepare_program_window_drag(
     app: AppHandle,
     label: String,
     mode: String,
@@ -771,19 +778,12 @@ pub(crate) async fn prepare_program_window_drag(
         if hwnd == 0 {
             return Err(format!("The {label} window has an invalid handle"));
         }
-        let runtime = app
-            .try_state::<crate::node::NodeBridge>()
-            .ok_or_else(|| "Node.js sidecar is unavailable".to_string())?;
-        return call_node(
-            Arc::clone(&runtime.0),
-            "prepare-program-window-drag".to_string(),
-            json!({
-                "hwnd": hwnd.to_string(),
-                "mode": mode,
-                "direction": direction.unwrap_or_default(),
-            }),
-        )
-        .await;
+        return program_window_drag::prepare(
+            &window,
+            hwnd,
+            &mode,
+            direction.as_deref().unwrap_or(""),
+        );
     }
 
     #[cfg(not(target_os = "windows"))]
@@ -1167,9 +1167,7 @@ pub(crate) async fn open_program(
         (label, builder)
     };
 
-    // Root-окно создаётся до сборки главного окна, чтобы главное и его
-    // underlay стали owned-окнами root'а (и main оказался выше underlay,
-    // поскольку создан позже).
+    // Root owns the acrylic underlay, which owns the content window.
     let root = if need_decoration {
         let root_lbl = root_label(&label);
         Some(
@@ -1180,17 +1178,43 @@ pub(crate) async fn open_program(
         None
     };
 
-    let builder = if let Some(ref root) = root {
-        builder
-            .parent(root)
-            .map_err(|error| format!("Could not attach {label} to root: {error}"))?
+    let underlay = if let Some(root) = root.as_ref() {
+        match build_underlay_window(&app, &label, root, (0.0, 0.0, 1.0, 1.0)) {
+            Ok(underlay) => Some(underlay),
+            Err(error) => {
+                eprintln!("[underlay] could not create underlay for {label}: {error}");
+                None
+            }
+        }
+    } else {
+        None
+    };
+    let owner = underlay.as_ref().or(root.as_ref());
+    let builder = if let Some(owner) = owner {
+        match builder.parent(owner) {
+            Ok(builder) => builder,
+            Err(error) => {
+                close_underlay(&app, &label);
+                if let Some(root) = root.as_ref() {
+                    let _ = root.close();
+                }
+                return Err(format!("Could not attach {label} to its owner: {error}"));
+            }
+        }
     } else {
         builder
     };
 
-    let window = builder
-        .build()
-        .map_err(|error| format!("Could not open {label}: {error}"))?;
+    let window = match builder.build() {
+        Ok(window) => window,
+        Err(error) => {
+            close_underlay(&app, &label);
+            if let Some(root) = root.as_ref() {
+                let _ = root.close();
+            }
+            return Err(format!("Could not open {label}: {error}"));
+        }
+    };
 
     if let Some(icon) = icon {
         app.state::<ProgramWindowIcons>()
@@ -1200,14 +1224,14 @@ pub(crate) async fn open_program(
             .insert(label.clone(), icon);
     }
 
-    // Открываем окно-ручку поверх главного и подложку под окно+заголовок (если нужно).
+    // The title window is owned by the content window.
     if need_decoration {
-        if let Some(ref root) = root {
-            if let Err(error) = build_decoration_window(&app, &label) {
-                eprintln!("[decoration] could not create decoration for {label}: {error}");
-            }
-            if let Err(error) = build_underlay_window(&app, &label, root) {
-                eprintln!("[underlay] could not create underlay for {label}: {error}");
+        if let Err(error) = build_decoration_window(&app, &label) {
+            eprintln!("[decoration] could not create decoration for {label}: {error}");
+        }
+        if underlay.is_some() {
+            if let Err(error) = sync_underlay_bounds(&app, &label) {
+                eprintln!("[underlay] sync failed for {label}: {error}");
             }
         }
     }
