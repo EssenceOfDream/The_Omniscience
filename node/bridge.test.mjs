@@ -954,7 +954,7 @@ test('returns an explicit error for unknown sidecar methods', async () => {
   );
 });
 
-test('lists and controls only windows hidden from the Windows taskbar', async () => {
+test('lists only windows hidden from the Windows taskbar', async () => {
   const requests = [];
   const context = {
     projectRoot: 'C:\\Omniscience',
@@ -1000,45 +1000,10 @@ test('lists and controls only windows hidden from the Windows taskbar', async ()
     focused: false,
   }]);
 
-  await handleRequest({
-    method: 'manage-hidden-window',
-    payload: { id: '101', action: 'focus' },
-  }, context);
-  await handleRequest({
-    method: 'manage-hidden-window',
-    payload: { id: '101', action: 'minimize' },
-  }, context);
-  await handleRequest({
-    method: 'manage-hidden-window',
-    payload: { id: '101', action: 'maximize' },
-  }, context);
-  assert.deepEqual(requests.map(({ action }) => action), [
-    'list', 'list', 'focus',
-    'list', 'minimize',
-    'list', 'maximize',
-  ]);
-  assert.deepEqual(requests.at(-1), {
-    action: 'maximize',
-    payload: { hwnd: '101', maximize: true },
-  });
-
-  await assert.rejects(
-    handleRequest({
-      method: 'manage-hidden-window',
-      payload: { id: '102', action: 'close' },
-    }, context),
-    /no longer available/,
-  );
-  await assert.rejects(
-    handleRequest({
-      method: 'manage-hidden-window',
-      payload: { id: '101', action: 'move' },
-    }, context),
-    /Unsupported hidden-window action/,
-  );
+  assert.deepEqual(requests.map(({ action }) => action), ['list']);
 });
 
-test('lists and controls visible native app windows for the window controls', async () => {
+test('lists visible native app windows for the window controls', async () => {
   const requests = [];
   const context = {
     projectRoot: 'C:\\Omniscience',
@@ -1087,22 +1052,7 @@ test('lists and controls visible native app windows for the window controls', as
     focused: true,
   }]);
   assert.equal(windows[0].icon, 'data:image/png;base64,visible-window');
-
-  await handleRequest({
-    method: 'manage-native-window',
-    payload: { id: '201', action: 'focus' },
-  }, context);
-  assert.deepEqual(requests.at(-1), {
-    action: 'focus',
-    payload: { hwnd: '201' },
-  });
-  await assert.rejects(
-    handleRequest({
-      method: 'manage-native-window',
-      payload: { id: '202', action: 'focus' },
-    }, context),
-    /no longer available/,
-  );
+  assert.deepEqual(requests.map(({ action }) => action), ['list']);
 });
 
 test('does not prepare drags for native windows hidden from the panel', async () => {

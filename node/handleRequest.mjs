@@ -6,8 +6,6 @@ import getNativeAppLaunchTarget from './getNativeAppLaunchTarget.mjs';
 import invokeComponentappIpc from './invokeComponentappIpc.mjs';
 import listHiddenWindows from './listHiddenWindows.mjs';
 import listNativeWindows from './listNativeWindows.mjs';
-import manageHiddenWindow from './manageHiddenWindow.mjs';
-import manageNativeWindow from './manageNativeWindow.mjs';
 import prepareNativeWindowDrag from './prepareNativeWindowDrag.mjs';
 import setShellWindowLayer from './setShellWindowLayer.mjs';
 import setShellPanelDock from './setShellPanelDock.mjs';
@@ -73,12 +71,6 @@ export default async function (request, context) {
   }
   if (request?.method === 'list-native-windows') {
     return listNativeWindows(context);
-  }
-  if (request?.method === 'manage-hidden-window') {
-    return manageHiddenWindow(request.payload, context);
-  }
-  if (request?.method === 'manage-native-window') {
-    return manageNativeWindow(request.payload, context);
   }
   if (request?.method === 'prepare-native-window-drag') {
     return prepareNativeWindowDrag(request.payload, context);

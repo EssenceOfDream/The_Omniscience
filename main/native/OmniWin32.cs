@@ -295,8 +295,6 @@ public static class OmniWin32
     private static extern bool ShowWindow(IntPtr hwnd, int command);
     [DllImport("user32.dll")]
     private static extern bool SetForegroundWindow(IntPtr hwnd);
-    [DllImport("user32.dll")]
-    private static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll", SetLastError = true)]
@@ -987,29 +985,6 @@ public static class OmniWin32
                 + Marshal.GetLastWin32Error().ToString(CultureInfo.InvariantCulture));
     }
 
-    public static object GetActiveWindow()
-    {
-        IntPtr hwnd = GetForegroundWindow();
-        hwnd = GetAncestor(hwnd, 2);
-        return hwnd == IntPtr.Zero ? null : hwnd.ToInt64().ToString(CultureInfo.InvariantCulture);
-    }
-
-    public static bool StartExplorerShell()
-    {
-        ShellWindowState state = GetExplorerShellState();
-        if (state.HasTaskbar && state.HasDesktop) return true;
-        string explorerPath = System.IO.Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
-        Process.Start(new ProcessStartInfo { FileName = explorerPath, UseShellExecute = true });
-        DateTime deadline = DateTime.UtcNow.AddSeconds(15);
-        while (DateTime.UtcNow < deadline) {
-            Thread.Sleep(250);
-            state = GetExplorerShellState();
-            if (state.HasTaskbar && state.HasDesktop) return true;
-        }
-        return false;
-    }
-
     private static bool GetWorkAreaForBounds(RECT bounds, out RECT workArea)
     {
         IntPtr monitor = MonitorFromRect(ref bounds, MONITOR_DEFAULTTONEAREST);
@@ -1310,9 +1285,7 @@ public static class OmniWin32
         return removed && restored;
     }
 
-    public static bool SetCursor(int x, int y) { return SetCursorPos(x, y); }
-
-    public static bool Focus(long hwnd)
+    private static bool Focus(long hwnd)
     {
         IntPtr window = new IntPtr(hwnd);
         if (!IsWindow(window)) return false;
@@ -1480,24 +1453,6 @@ public static class OmniWin32
         };
     }
 
-    public static bool Minimize(long hwnd)
-    {
-        IntPtr window = new IntPtr(hwnd);
-        if (!IsWindow(window)) return false;
-        ShowWindowAsync(window, 6);
-        return true;
-    }
-
-    public static bool Maximize(long hwnd, bool maximize)
-    {
-        IntPtr window = new IntPtr(hwnd);
-        if (!IsWindow(window)) return false;
-        ShowWindowAsync(window, maximize ? 3 : 9);
-        return true;
-    }
-
-    public static bool Close(long hwnd) { return PostMessage(new IntPtr(hwnd), 0x0010, IntPtr.Zero, IntPtr.Zero); }
-
     public static bool LaunchElevated(string executable, string parameters, string directory)
     {
         return ShellExecute(IntPtr.Zero, "runas", executable, parameters, directory, 1).ToInt64() > 32;
@@ -1512,20 +1467,4 @@ public static class OmniWin32
         return true;
     }
 
-    public static bool ToggleMaximize(long hwnd)
-    {
-        IntPtr window = new IntPtr(hwnd);
-        if (!IsWindow(window)) return false;
-        bool currentlyMaximized = IsZoomed(window);
-        bool currentlyMinimized = IsIconic(window);
-        bool targetMaximized = !currentlyMaximized && !currentlyMinimized;
-        ShowWindowAsync(window, targetMaximized ? 3 : 9);
-        var sw = System.Diagnostics.Stopwatch.StartNew();
-        while (sw.ElapsedMilliseconds < 500) {
-            if (!IsWindow(window)) return false;
-            if (IsZoomed(window) == targetMaximized) return true;
-            System.Threading.Thread.Sleep(15);
-        }
-        return false;
-    }
 }

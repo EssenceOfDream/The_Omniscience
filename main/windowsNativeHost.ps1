@@ -494,7 +494,6 @@ while ($null -ne ($line = $reader.ReadLine())) {
         $request = ConvertFrom-Json -InputObject $line
         $result = switch ($request.action) {
             'list' { @([OmniWin32]::ListWindows([int]$request.ownPid)) }
-            'active'{ [OmniWin32]::GetActiveWindow() }
             'bounds'{
                 [OmniWin32]::SetBounds(
                     [long]$request.hwnd, [int]$request.x, [int]$request.y,
@@ -526,13 +525,7 @@ while ($null -ne ($line = $reader.ReadLine())) {
             }
             'dock-reset'  { [OmniWin32]::ResetDock([long]$request.hwnd) }
             'dock-remove' { [OmniWin32]::RemoveDock([long]$request.hwnd) }
-            'cursor' { [OmniWin32]::SetCursor([int]$request.x, [int]$request.y) }
-            'focus'  { [OmniWin32]::Focus([long]$request.hwnd) }
-            'minimize' { [OmniWin32]::Minimize([long]$request.hwnd) }
-            'maximize' { [OmniWin32]::Maximize([long]$request.hwnd, [bool]$request.maximize) }
-            'toggle-maximize' { [OmniWin32]::ToggleMaximize([long]$request.hwnd) }
             'suspend' { [OmniWin32]::SuspendComputer() }
-            'close'  { [OmniWin32]::Close([long]$request.hwnd) }
             'elevate' {
                 if ($PipeName) { throw 'elevation_not_available_from_helper' }
                 [OmniWin32]::LaunchElevated(
@@ -540,7 +533,6 @@ while ($null -ne ($line = $reader.ReadLine())) {
             }
             'machine-shell-restore'    { Invoke-MachineShellPolicyAction $request }
             'machine-winlogon-restore' { Invoke-MachineWinlogonShellAction $request }
-            'explorer-shell-start'     { [OmniWin32]::StartExplorerShell() }
             default { throw "Unsupported native action: $($request.action)" }
         }
         $response = @{ requestId = $request.requestId; success = $true; result = $result }

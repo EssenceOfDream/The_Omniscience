@@ -25,6 +25,8 @@ mod windows_everything;
 mod windows_file_clipboard;
 mod windows_settings;
 mod windows_uwp;
+#[cfg(target_os = "windows")]
+mod windows_window_management;
 
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x08000000;
@@ -308,6 +310,19 @@ pub(crate) async fn node_request(
     method: String,
     payload: Value,
 ) -> Result<Value, String> {
+    #[cfg(target_os = "windows")]
+    if method == "manage-native-window" || method == "manage-hidden-window" {
+        return windows_window_management::manage_window(
+            Arc::clone(&state.0),
+            &payload,
+            method == "manage-hidden-window",
+        )
+        .await;
+    }
+    #[cfg(not(target_os = "windows"))]
+    if method == "manage-native-window" || method == "manage-hidden-window" {
+        return Err("The hidden-windows panel is only supported on Windows".to_string());
+    }
     #[cfg(target_os = "windows")]
     if let Some(result) =
         windows_file_clipboard::dispatch(&method, &payload, Arc::clone(&state.0)).await?
