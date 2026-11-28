@@ -34,6 +34,38 @@ fn is_supported_popup_url(url: &tauri::Url) -> bool {
     matches!(url.scheme(), "http" | "https") || (url.scheme() == "about" && url.path() == "blank")
 }
 
+/// Root-окно: полностью прозрачный, невидимый контейнер-владелец, под которым
+/// строятся underlay и main-окно.
+fn root_label(main_label: &str) -> String {
+    format!("root-{main_label}")
+}
+
+fn build_root_window(app: &AppHandle, label: &str) -> Result<WebviewWindow, String> {
+    let blank = tauri::Url::parse("about:blank")
+        .map_err(|error| format!("Could not build blank URL for {label}: {error}"))?;
+
+    let root = WebviewWindowBuilder::new(app, label, WebviewUrl::External(blank))
+        .title("")
+        .inner_size(1.0, 1.0)
+        .position(0.0, 0.0)
+        .decorations(false)
+        .resizable(false)
+        .minimizable(false)
+        .maximizable(false)
+        .skip_taskbar(true)
+        .transparent(true)
+        .shadow(false)
+        .focused(false)
+        .focusable(false)
+        .visible(true)
+        .build()
+        .map_err(|error| format!("Could not create root window {label}: {error}"))?;
+
+    // Root — чисто декоративный контейнер, клики он не перехватывает.
+    let _ = root.set_ignore_cursor_events(true);
+    Ok(root)
+}
+
 fn popup_window_handler(
     app: AppHandle,
 ) -> impl Fn(tauri::Url, NewWindowFeatures) -> NewWindowResponse<tauri::Wry> + Send + 'static {
@@ -75,31 +107,60 @@ fn popup_window_handler(
         let label = format!("program-popup-{id}");
         let title = url.host_str().unwrap_or("Popup").to_string();
         let app_handle = app.clone();
-        let builder =
-            WebviewWindowBuilder::new(&app, label.clone(), WebviewUrl::External(url.clone()))
-                .window_features(features)
-                .title(title)
-                .devtools(true)
-                .decorations(false)
-                .resizable(false)
-                .transparent(true)
-                //.effects(window_backdrop_effects())
-                .initialization_script(initialization_script)
-                .on_new_window(popup_window_handler(app.clone()))
-                .on_document_title_changed(|window, title| {
-                    if let Err(error) = window.set_title(&title) {
-                        eprintln!("[popup] could not update window title: {error}");
-                    }
-                });
+
+        // Root для попапа.
+        let popup_root_label = root_label(&label);
+        let root = match build_root_window(&app, &popup_root_label) {
+            Ok(root) => root,
+            Err(error) => {
+                eprintln!("[popup] could not create root for {label}: {error}");
+                return NewWindowResponse::Deny;
+            }
+        };
+
+        let builder = WebviewWindowBuilder::new(
+            &app,
+            label.clone(),
+            WebviewUrl::External(url.clone()),
+        )
+        .window_features(features)
+        .title(title)
+        .devtools(true)
+        .decorations(false)
+        .resizable(false)
+        .transparent(true)
+        .initialization_script(initialization_script)
+        .on_new_window(popup_window_handler(app.clone()))
+        .on_document_title_changed(|window, title| {
+            if let Err(error) = window.set_title(&title) {
+                eprintln!("[popup] could not update window title: {error}");
+            }
+        })
+        .parent(&root);
+
+        let builder = match builder {
+            Ok(builder) => builder,
+            Err(error) => {
+                eprintln!("[popup] could not attach popup {label} to root: {error}");
+                let _ = root.close();
+                return NewWindowResponse::Deny;
+            }
+        };
 
         match builder.build() {
             Ok(window) => {
                 let event_app = app_handle.clone();
                 let window_label = label.clone();
+                let root_label_for_event = popup_root_label.clone();
                 window.on_window_event(move |event| match event {
                     WindowEvent::Destroyed => {
                         close_decoration(&event_app, &window_label);
                         close_underlay(&event_app, &window_label);
+                        if let Some(root_win) =
+                            event_app.get_webview_window(&root_label_for_event)
+                        {
+                            let _ = root_win.close();
+                        }
                         if let Err(error) = event_app.emit("managed-windows-changed", ()) {
                             eprintln!(
                                 "[popup] could not notify workspace about window changes: {error}"
@@ -112,7 +173,7 @@ fn popup_window_handler(
                                 "[popup] decoration sync failed for {window_label}: {error}"
                             );
                         }
-                        if let Err(error) = sync_underlay_bounds(&event_app, &window_label) {   // <— добавь
+                        if let Err(error) = sync_underlay_bounds(&event_app, &window_label) {
                             eprintln!("[popup] underlay sync failed for {window_label}: {error}");
                         }
                     }
@@ -133,8 +194,8 @@ fn popup_window_handler(
                     eprintln!("[popup] could not create decoration for {label}: {error}");
                 }
 
-                // Подложка под окно и его заголовок.
-                if let Err(error) = build_underlay_window(&app_handle, &label) {
+                // Подложка под окно и его заголовок — owned от root.
+                if let Err(error) = build_underlay_window(&app_handle, &label, &root) {
                     eprintln!("[popup] could not create underlay for {label}: {error}");
                 }
 
@@ -145,6 +206,7 @@ fn popup_window_handler(
             }
             Err(error) => {
                 eprintln!("[popup] could not create window for {url}: {error}");
+                let _ = root.close();
                 NewWindowResponse::Deny
             }
         }
@@ -166,7 +228,7 @@ fn configure_overlay_builder<'a>(
         .always_on_top(true)
         .transparent(true)
         .shadow(false)
-        .effects(window_backdrop_effects())//должно быть у всех оверлеев
+        .effects(window_backdrop_effects())
 }
 
 fn build_overview_window(app: &AppHandle, geometry: WorkspaceGeometry) -> Result<(), String> {
@@ -188,8 +250,7 @@ fn build_overview_window(app: &AppHandle, geometry: WorkspaceGeometry) -> Result
     .devtools(true)
     .focused(false)
     .visible(false)
-    .initialization_script(initialization_script)
-    ;
+    .initialization_script(initialization_script);
 
     let overview = configure_overlay_builder(builder, bounds)
         .build()
@@ -374,12 +435,10 @@ fn build_decoration_window(app: &AppHandle, main_label: &str) -> Result<WebviewW
     .parent(&main)
     .map_err(|e| format!("Could not attach decoration to {main_label}: {e}"))?
     .initialization_script(format!("{chrome}{bootstrap}"))
-    //.effects(window_backdrop_effects())
     .build()
     .map_err(|e| format!("Could not create decoration for {main_label}: {e}"))?;
 
-    // Клик по ручке не должен красть фокус у главного окна:
-    // как только ручка получила фокус — сразу возвращаем его главному.
+    // Клик по ручке не должен красть фокус у главного окна.
     {
         let app = app.clone();
         let main_label = main_label.to_string();
@@ -421,10 +480,8 @@ fn sync_decoration_bounds(app: &AppHandle, main_label: &str) -> Result<(), Strin
         .map_err(|e| e.to_string())?
         .to_logical::<f64>(scale_factor);
 
-    let target_position = tauri::LogicalPosition::new(
-        position.x,
-        position.y + DECORATION_Y_OFFSET,
-    );
+    let target_position =
+        tauri::LogicalPosition::new(position.x, position.y + DECORATION_Y_OFFSET);
     let current_position = decoration
         .inner_position()
         .map_err(|e| e.to_string())?
@@ -472,8 +529,6 @@ fn underlay_label(main: &str) -> String {
     format!("{UNDERLAY_LABEL_PREFIX}{main}")
 }
 
-/// Считает прямоугольник, который должен покрывать окно + его заголовок.
-/// Возвращает (x, y, width, height) в логических координатах.
 fn underlay_bounds(
     app: &AppHandle,
     main_label: &str,
@@ -510,7 +565,11 @@ fn underlay_bounds(
     Ok(Some(bounds))
 }
 
-fn build_underlay_window(app: &AppHandle, main_label: &str) -> Result<WebviewWindow, String> {
+fn build_underlay_window(
+    app: &AppHandle,
+    main_label: &str,
+    root: &WebviewWindow,
+) -> Result<WebviewWindow, String> {
     let Some((x, y, width, height)) = underlay_bounds(app, main_label)? else {
         return Err(format!("Main window {main_label} not found"));
     };
@@ -544,13 +603,13 @@ fn build_underlay_window(app: &AppHandle, main_label: &str) -> Result<WebviewWin
     .shadow(false)
     .focused(false)
     .visible(false)
-    .always_on_bottom(true)
+    .parent(root)
+    .map_err(|e| format!("Could not attach underlay for {main_label} to root: {e}"))?
     .initialization_script(format!("{chrome}{bootstrap}"))
-    .effects(window_backdrop_effects())//здесь реально надо
+    .effects(window_backdrop_effects())
     .build()
     .map_err(|e| format!("Could not create underlay for {main_label}: {e}"))?;
 
-    // Подложка чисто декоративная — клики по ней не перехватываем.
     let _ = underlay.set_ignore_cursor_events(true);
 
     underlay
@@ -775,7 +834,6 @@ pub(crate) async fn open_window_settings(app: AppHandle, label: String) -> Resul
     .initialization_script(format!(
         "{initialization_script}window.__OMNI_WINDOW_SETTINGS_TARGET__ = {script_value};"
     ))
-    //.effects(window_backdrop_effects())
     .build()
     .map_err(|error| format!("Could not create window settings: {error}"))?;
     set_windows_shell_layer(&app, &settings, "top")
@@ -1020,7 +1078,6 @@ pub(crate) async fn open_program(
         )
         .title(name)
         .devtools(true)
-        //.effects(window_backdrop_effects())
         .initialization_script(script)
         .on_new_window(popup_window_handler(app.clone()));
 
@@ -1083,10 +1140,30 @@ pub(crate) async fn open_program(
             .decorations(false)
             .resizable(false)
             .transparent(true)
-            //.effects(window_backdrop_effects())
             .initialization_script(initialization_script)
             .on_new_window(popup_window_handler(app.clone()));
         (label, builder)
+    };
+
+    // Root-окно создаётся до сборки главного окна, чтобы главное и его
+    // underlay стали owned-окнами root'а (и main оказался выше underlay,
+    // поскольку создан позже).
+    let root = if need_decoration {
+        let root_lbl = root_label(&label);
+        Some(
+            build_root_window(&app, &root_lbl)
+                .map_err(|error| format!("Could not create root for {label}: {error}"))?,
+        )
+    } else {
+        None
+    };
+
+    let builder = if let Some(ref root) = root {
+        builder
+            .parent(root)
+            .map_err(|error| format!("Could not attach {label} to root: {error}"))?
+    } else {
+        builder
     };
 
     let window = builder
@@ -1101,19 +1178,26 @@ pub(crate) async fn open_program(
             .insert(label.clone(), icon);
     }
 
-    // Открываем окно-ручку поверх главного и подложку под окно+заголовок (если нужно)
+    // Открываем окно-ручку поверх главного и подложку под окно+заголовок (если нужно).
     if need_decoration {
-        if let Err(error) = build_decoration_window(&app, &label) {
-            eprintln!("[decoration] could not create decoration for {label}: {error}");
-        }
-        if let Err(error) = build_underlay_window(&app, &label) {
-            eprintln!("[underlay] could not create underlay for {label}: {error}");
+        if let Some(ref root) = root {
+            if let Err(error) = build_decoration_window(&app, &label) {
+                eprintln!("[decoration] could not create decoration for {label}: {error}");
+            }
+            if let Err(error) = build_underlay_window(&app, &label, root) {
+                eprintln!("[underlay] could not create underlay for {label}: {error}");
+            }
         }
     }
 
     let app_handle = app.clone();
     let window_label = label.clone();
     let has_decoration = need_decoration;
+    let root_label_for_event = if need_decoration {
+        Some(root_label(&label))
+    } else {
+        None
+    };
     window.on_window_event(move |event| match event {
         WindowEvent::Destroyed => {
             if let Some(icons) = app_handle.try_state::<ProgramWindowIcons>() {
@@ -1124,6 +1208,11 @@ pub(crate) async fn open_program(
             if has_decoration {
                 close_decoration(&app_handle, &window_label);
                 close_underlay(&app_handle, &window_label);
+                if let Some(ref rl) = root_label_for_event {
+                    if let Some(root_win) = app_handle.get_webview_window(rl) {
+                        let _ = root_win.close();
+                    }
+                }
             }
             let _ = app_handle.emit("managed-windows-changed", ());
         }
@@ -1132,7 +1221,7 @@ pub(crate) async fn open_program(
                 if let Err(error) = sync_decoration_bounds(&app_handle, &window_label) {
                     eprintln!("[decoration] sync failed for {window_label}: {error}");
                 }
-                if let Err(error) = sync_underlay_bounds(&app_handle, &window_label) {   // <— добавь
+                if let Err(error) = sync_underlay_bounds(&app_handle, &window_label) {
                     eprintln!("[underlay] sync failed for {window_label}: {error}");
                 }
             }
