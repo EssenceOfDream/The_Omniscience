@@ -1,6 +1,6 @@
 use windows::Win32::{
     Foundation::RECT,
-    UI::WindowsAndMessaging::{SPI_SETWORKAREA, SPIF_SENDCHANGE, SystemParametersInfoW},
+    UI::WindowsAndMessaging::{SystemParametersInfoW, SPIF_SENDCHANGE, SPI_SETWORKAREA},
 };
 
 use super::{

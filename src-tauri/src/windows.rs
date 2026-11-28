@@ -32,9 +32,13 @@ mod explorer_fullscreen;
 #[cfg(target_os = "windows")]
 mod fullscreen_monitor_bounds;
 #[cfg(target_os = "windows")]
+mod monitor_bounds;
+#[cfg(target_os = "windows")]
 mod panel_dock;
 #[cfg(target_os = "windows")]
 mod primary_taskbar_height;
+#[cfg(target_os = "windows")]
+mod shell_window_layer;
 
 #[cfg(target_os = "windows")]
 pub(crate) use explorer_fullscreen::is_foreground_fullscreen_on_taskbar_monitor;
@@ -42,6 +46,8 @@ pub(crate) use explorer_fullscreen::is_foreground_fullscreen_on_taskbar_monitor;
 pub(crate) use panel_dock::{release_panel_work_area, reserve_panel_work_area, reset_panel_docks};
 #[cfg(target_os = "windows")]
 pub(crate) use primary_taskbar_height::primary_taskbar_height;
+#[cfg(target_os = "windows")]
+pub(crate) use shell_window_layer::set_shell_window_layer;
 
 static PROGRAM_WINDOW_ID: AtomicU64 = AtomicU64::new(1);
 static POPUP_WINDOW_ID: AtomicU64 = AtomicU64::new(1);

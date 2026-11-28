@@ -7,7 +7,6 @@ import invokeComponentappIpc from './invokeComponentappIpc.mjs';
 import listHiddenWindows from './listHiddenWindows.mjs';
 import listNativeWindows from './listNativeWindows.mjs';
 import prepareNativeWindowDrag from './prepareNativeWindowDrag.mjs';
-import setShellWindowLayer from './setShellWindowLayer.mjs';
 import setDesktopClipboard from './setDesktopClipboard.mjs';
 import getDesktopClipboard from './getDesktopClipboard.mjs';
 import pasteDesktopClipboard from './pasteDesktopClipboard.mjs';
@@ -103,9 +102,6 @@ export default async function (request, context) {
       cursor: { x: result.cursorX, y: result.cursorY },
       nativeDrag: Boolean(result.nativeDrag),
     };
-  }
-  if (request?.method === 'set-shell-window-layer') {
-    return setShellWindowLayer(request.payload, context);
   }
   if (request?.method === 'copy-files' || request?.method === 'cut-files') {
     return setDesktopClipboard(

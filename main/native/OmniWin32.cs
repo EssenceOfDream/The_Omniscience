@@ -921,53 +921,6 @@ public static class OmniWin32
         return updated;
     }
 
-    public static bool SetDesktopBottom(long hwnd)
-    {
-        IntPtr window = new IntPtr(hwnd);
-        if (!IsWindow(window)) return false;
-        lock (PanelWindowGuardSync) DesktopWindows.Add(window);
-        IntPtr monitor = MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST);
-        if (monitor == IntPtr.Zero)
-            throw new InvalidOperationException("Could not locate the desktop window's monitor");
-        MONITORINFO info = new MONITORINFO { cbSize = Marshal.SizeOf(typeof(MONITORINFO)) };
-        if (!GetMonitorInfo(monitor, ref info))
-            throw new InvalidOperationException("GetMonitorInfo failed: " + Marshal.GetLastWin32Error());
-
-        RECT bounds = info.rcMonitor;
-        if (!SetWindowPos(window, new IntPtr(-2), bounds.Left, bounds.Top,
-            bounds.Right - bounds.Left, bounds.Bottom - bounds.Top, SWP_NOACTIVATE)) {
-            int error = Marshal.GetLastWin32Error();
-            if (error == 5) throw new UnauthorizedAccessException("access_denied");
-            throw new InvalidOperationException("SetWindowPos(HWND_NOTOPMOST) failed: " + error);
-        }
-        if (!SetWindowPos(window, new IntPtr(1), 0, 0, 0, 0, 0x0213)) {
-            int error = Marshal.GetLastWin32Error();
-            if (error == 5) throw new UnauthorizedAccessException("access_denied");
-            throw new InvalidOperationException("SetWindowPos(HWND_BOTTOM) failed: " + error);
-        }
-        RECT actual;
-        if (!GetWindowRect(window, out actual)
-            || actual.Left != bounds.Left || actual.Top != bounds.Top
-            || actual.Right != bounds.Right || actual.Bottom != bounds.Bottom) {
-            throw new InvalidOperationException("Desktop window did not cover its monitor after repositioning");
-        }
-        return true;
-    }
-
-    public static bool SetZOrder(long hwnd, string layer)
-    {
-        IntPtr insertAfter;
-        if (layer == "top") insertAfter = new IntPtr(-1);
-        else if (layer == "bottom") insertAfter = new IntPtr(1);
-        else if (layer == "normal") insertAfter = new IntPtr(-2);
-        else throw new ArgumentException("Unsupported window layer: " + layer);
-
-        bool updated = SetWindowPos(new IntPtr(hwnd), insertAfter, 0, 0, 0, 0, 0x0213);
-        if (!updated && Marshal.GetLastWin32Error() == 5)
-            throw new UnauthorizedAccessException("access_denied");
-        return updated;
-    }
-
     public static bool SetDesktop(long hwnd, int x, int y, int width, int height)
     {
         IntPtr previousDpiContext = SetThreadDpiAwarenessContext(new IntPtr(-3));

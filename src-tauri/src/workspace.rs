@@ -8,11 +8,9 @@ use std::{
     time::Duration,
 };
 
-use serde_json::json;
 use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 
 use crate::{
-    node::{NodeBridge, request_node},
     state::{
         ControlsCrossMode, WindowBounds, WorkspaceGeometry, window_backdrop_effects,
     },
@@ -168,7 +166,7 @@ pub(crate) fn apply_window_bounds(
 
 #[cfg(target_os = "windows")]
 pub(crate) fn set_windows_shell_layer(
-    app: &AppHandle,
+    _app: &AppHandle,
     window: &WebviewWindow,
     layer: &str,
 ) -> Result<(), String> {
@@ -188,17 +186,7 @@ pub(crate) fn set_windows_shell_layer(
         ));
     }
 
-    let node_bridge = app.state::<NodeBridge>();
-    let mut runtime = node_bridge
-        .0
-        .lock()
-        .map_err(|_| "Node.js sidecar lock is unavailable".to_string())?;
-    let result = request_node(
-        &mut runtime,
-        "set-shell-window-layer",
-        json!({ "hwnd": hwnd.to_string(), "layer": layer }),
-    )?;
-    if result.as_bool() != Some(true) {
+    if !crate::windows::set_shell_window_layer(hwnd, layer)? {
         return Err(format!(
             "Could not place the {} window in the {layer} layer",
             window.label()

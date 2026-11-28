@@ -502,13 +502,6 @@ while ($null -ne ($line = $reader.ReadLine())) {
             'window-backdrop-blur' {
                 [OmniWin32]::EnableBackdropBlur([long]$request.hwnd)
             }
-            'z-order' {
-                [OmniWin32]::SetZOrder(
-                    [long]$request.hwnd, [string]$request.layer)
-            }
-            'desktop-bottom' {
-                [OmniWin32]::SetDesktopBottom([long]$request.hwnd)
-            }
             'prepare-drag' {
                 [OmniWin32]::PrepareDrag(
                     [long]$request.hwnd, [string]$request.mode, [string]$request.direction)

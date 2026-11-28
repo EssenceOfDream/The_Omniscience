@@ -1,15 +1,16 @@
 use windows::Win32::{
     Foundation::{HWND, RECT},
     UI::{
-        Shell::{ABM_NEW, ABM_QUERYPOS, ABM_SETPOS, SHAppBarMessage},
-        WindowsAndMessaging::{GetWindowRect, SWP_NOACTIVATE, SetWindowPos},
+        Shell::{SHAppBarMessage, ABM_NEW, ABM_QUERYPOS, ABM_SETPOS},
+        WindowsAndMessaging::{GetWindowRect, SetWindowPos, SWP_NOACTIVATE},
     },
 };
 
 use super::{
-    appbar_data::appbar_data, monitor_bounds::monitor_bounds, remove_panel_dock::remove_panel_dock,
+    appbar_data::appbar_data, remove_panel_dock::remove_panel_dock,
     reserve_work_area::reserve_work_area, state::with_appbar_state,
 };
+use crate::windows::monitor_bounds::get_monitor_bounds;
 
 pub(crate) fn reserve_panel_work_area(
     hwnd: usize,
@@ -25,7 +26,7 @@ pub(crate) fn reserve_panel_work_area(
         return Err("Valid shell panel bounds are required".to_string());
     }
     let window = HWND(hwnd as *mut _);
-    let monitor = monitor_bounds(hwnd)?;
+    let monitor = get_monitor_bounds(hwnd, "panel")?;
     let requested = RECT {
         left: x,
         top: y,
