@@ -75,7 +75,7 @@ fn build_root_window(app: &AppHandle, label: &str) -> Result<WebviewWindow, Stri
         .resizable(false)
         .minimizable(false)
         .maximizable(false)
-        .skip_taskbar(true)
+        .skip_taskbar(false)
         .transparent(true)
         .shadow(false)
         .focused(false)
@@ -262,7 +262,7 @@ fn build_decoration_window(app: &AppHandle, main_label: &str) -> Result<WebviewW
     .resizable(false)
     .minimizable(false)
     .maximizable(false)
-    .skip_taskbar(true)
+    .skip_taskbar(false)
     .transparent(true)
     .shadow(false)
     .focused(false)
@@ -428,7 +428,7 @@ fn build_underlay_window(
             .resizable(false)
             .minimizable(false)
             .maximizable(false)
-            .skip_taskbar(true)
+            .skip_taskbar(false)
             .transparent(true)
             .shadow(false)
             .focused(false)
@@ -656,9 +656,18 @@ pub(crate) fn set_program_taskbar_icon(
     if width != 32 || height != 32 || rgba.len() != 32 * 32 * 4 {
         return Err("The taskbar icon must be exactly 32 by 32 RGBA pixels".to_string());
     }
-    window
+
+    // Program window is a WS_CHILD of root on Windows, so the taskbar
+    // entry belongs to root. Set the icon there so Explorer shows the
+    // app icon instead of the main process icon.
+    let root_lbl = root_label(&label);
+    let target = app.get_webview_window(&root_lbl).unwrap_or(window);
+
+    target
         .set_icon(tauri::image::Image::new_owned(rgba, width, height))
-        .map_err(|error| format!("Could not set the {label} taskbar icon: {error}"))
+        .map_err(|error| format!("Could not set the {label} taskbar icon: {error}"))?;
+
+    Ok(())
 }
 
 #[tauri::command]

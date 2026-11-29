@@ -22,6 +22,7 @@ use super::{
     },
     popup_window_handler,
     program_window_id::PROGRAM_WINDOW_ID,
+    set_window_app_user_model_id::set_window_app_user_model_id,
 };
 
 #[cfg(target_os = "windows")]
@@ -225,10 +226,19 @@ pub(crate) async fn open_program(
     // The root owns the acrylic underlay and the content window directly.
     let root = if need_decoration {
         let root_lbl = root_label(&label);
-        Some(
-            build_root_window(&app, &root_lbl)
-                .map_err(|error| format!("Could not create root for {label}: {error}"))?,
-        )
+        let root = build_root_window(&app, &root_lbl)
+            .map_err(|error| format!("Could not create root for {label}: {error}"))?;
+
+        // Устанавливаем уникальный AUMID для root-окна
+        #[cfg(target_os = "windows")]
+        if let Ok(hwnd) = root.hwnd() {
+            let aumid = format!("Omni.Program.{label}"); // уникально для каждого окна
+            if let Err(error) = set_window_app_user_model_id(hwnd, &aumid) {
+                eprintln!("[taskbar] could not set AUMID for {label}: {error}");
+            }
+        }
+
+        Some(root)
     } else {
         None
     };

@@ -15,6 +15,7 @@ use super::{
     },
     is_supported_popup_url,
     popup_window_id::POPUP_WINDOW_ID,
+    set_window_app_user_model_id::set_window_app_user_model_id,
 };
 
 #[cfg(target_os = "windows")]
@@ -83,6 +84,18 @@ pub(super) fn popup_window_handler(
                 return NewWindowResponse::Deny;
             }
         };
+
+        // Устанавливаем уникальный AUMID для root-окна,
+        // чтобы Explorer не группировал попап с другими окнами.
+        #[cfg(target_os = "windows")]
+        if let Ok(hwnd) = root.hwnd() {
+            let aumid = format!("Omni.Program.{label}");
+            if let Err(error) = set_window_app_user_model_id(hwnd, &aumid) {
+                eprintln!("[taskbar] could not set AUMID for {label}: {error}");
+            }
+        }
+
+        // Подложка создаётся по ссылке на root — root ещё жив.
         let underlay = match build_underlay_window(&app, &label, &root, (0.0, 0.0, 1.0, 1.0)) {
             Ok(underlay) => Some(underlay),
             Err(error) => {
@@ -90,6 +103,7 @@ pub(super) fn popup_window_handler(
                 None
             }
         };
+
         let builder =
             WebviewWindowBuilder::new(&app, label.clone(), WebviewUrl::External(url.clone()))
                 .window_features(features)
