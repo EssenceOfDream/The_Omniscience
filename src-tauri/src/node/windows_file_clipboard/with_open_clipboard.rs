@@ -1,14 +1,18 @@
 use std::{thread, time::Duration};
 
-use windows::Win32::System::DataExchange::{CloseClipboard, OpenClipboard};
+use windows::Win32::{
+    Foundation::HWND,
+    System::DataExchange::{CloseClipboard, OpenClipboard},
+};
 
 pub(super) fn with_open_clipboard<T>(
+    owner: HWND,
     operation: impl FnOnce() -> Result<T, String>,
 ) -> Result<T, String> {
     let mut opened = false;
     let mut last_error = String::new();
     for attempt in 0..20 {
-        match unsafe { OpenClipboard(None) } {
+        match unsafe { OpenClipboard(Some(owner)) } {
             Ok(()) => {
                 opened = true;
                 break;

@@ -9,6 +9,7 @@ import {
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import { motion, useMotionValue, useSpring, useTransform } from 'motion/react';
 import useDirectory from './useDirectory';
+import shortcutFromKeyboardEvent from './shortcutFromKeyboardEvent.mjs';
 import { useSetting } from '../../../../src/settings/useSettings';
 
 /* ------------------------------------------------------------------ */
@@ -231,6 +232,7 @@ function FileViewInner({ basePath }) {
     const [deleteError, setDeleteError] = useState('');
     const [deleting, setDeleting] = useState(false);
     const [actionError, setActionError] = useState('');
+    const [actionNotice, setActionNotice] = useState('');
 
     /* --- Состояние кисти --- */
     const [inContainer, setInContainer] = useState(false);
@@ -319,25 +321,25 @@ function FileViewInner({ basePath }) {
         return () => { offReload?.(); };
     }, []);
 
-    /* --- Клавиатурные шорткаты через main --- */
+    /* --- Клавиатурные шорткаты --- */
     useEffect(() => {
         const api = window.electron_desktop_API;
         if (!api) return;
 
-        api.enableKeyboardCapture?.();
-
-        const off = api.on?.('fs:shortcut', (payload) => {
-            if (!payload) return;
-            const { action, shift } = payload;
+        const performShortcut = ({ action, shift }) => {
             const selected = selectedIdsRef.current;
 
             if (action === 'copy' && selected.size > 0) {
                 void api.copyFiles([...selected]).then((result) => {
                     setCutPaths(new Set(result.cutPaths || []));
+                    setActionError('');
+                    setActionNotice(`Скопировано в системный буфер обмена: ${result.count} шт.`);
                 }).catch((error) => setActionError(error?.message || String(error)));
             } else if (action === 'cut' && selected.size > 0) {
                 void api.cutFiles([...selected]).then((result) => {
                     setCutPaths(new Set(result.cutPaths || []));
+                    setActionError('');
+                    setActionNotice(`Вырезано в системный буфер обмена: ${result.count} шт.`);
                 }).catch((error) => setActionError(error?.message || String(error)));
             } else if (action === 'paste') {
                 const dir = currentPathRef.current;
@@ -345,6 +347,8 @@ function FileViewInner({ basePath }) {
                 api.pasteFiles(dir).then((res) => {
                     if (res?.success) {
                         setCutPaths(new Set(res.cutPaths || []));
+                        setActionError('');
+                        setActionNotice(`Вставлено файлов: ${res.results?.length || 0}`);
                         reloadRef.current?.();
                     } else if (res?.error) setActionError(res.error);
                 }).catch((error) => setActionError(error?.message || String(error)));
@@ -367,10 +371,33 @@ function FileViewInner({ basePath }) {
                     reloadRef.current?.();
                 })();
             }
-        });
+        };
+        let off;
+        let handleKeyDown;
+        if (typeof api.enableKeyboardCapture === 'function') {
+            api.enableKeyboardCapture();
+            off = api.on?.('fs:shortcut', (payload) => {
+                if (payload) performShortcut(payload);
+            });
+        } else {
+            handleKeyDown = (event) => {
+                const shortcut = shortcutFromKeyboardEvent(event);
+                if (!shortcut) return;
+                if ((shortcut.action === 'copy' || shortcut.action === 'cut')
+                    && selectedIdsRef.current.size === 0) return;
+                event.preventDefault();
+                event.stopPropagation();
+                performShortcut(shortcut);
+            };
+            document.addEventListener('keydown', handleKeyDown);
+        }
 
         return () => {
-            api.disableKeyboardCapture?.();
+            if (typeof api.enableKeyboardCapture === 'function') {
+                api.disableKeyboardCapture?.();
+            } else if (handleKeyDown) {
+                document.removeEventListener('keydown', handleKeyDown);
+            }
             off?.();
         };
     }, []);
@@ -557,10 +584,14 @@ function FileViewInner({ basePath }) {
                 } else if (action === 'copy' || action === 'cut') {
                     const result = await api[action === 'copy' ? 'copyFiles' : 'cutFiles'](paths);
                     setCutPaths(new Set(result.cutPaths || []));
+                    setActionError('');
+                    setActionNotice(`${action === 'copy' ? 'Скопировано' : 'Вырезано'} в системный буфер обмена: ${result.count} шт.`);
                 } else if (action === 'paste') {
                     const result = await api.pasteFiles(context.directory);
                     if (result?.success === false) throw new Error(result.error || 'Не удалось вставить файлы.');
                     setCutPaths(new Set(result.cutPaths || []));
+                    setActionError('');
+                    setActionNotice(`Вставлено файлов: ${result.results?.length || 0}`);
                     await reload();
                 } else if (action === 'undo-cut') {
                     await api.clearCut();
@@ -943,6 +974,11 @@ function FileViewInner({ basePath }) {
             {actionError && (
                 <Alert severity="error" onClose={() => setActionError('')} sx={{ mx: 1 }}>
                     {actionError}
+                </Alert>
+            )}
+            {actionNotice && (
+                <Alert severity="success" onClose={() => setActionNotice('')} sx={{ mx: 1 }}>
+                    {actionNotice}
                 </Alert>
             )}
 

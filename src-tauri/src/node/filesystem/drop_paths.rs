@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 
 use super::absolute_path::absolute_path;
 
-pub(super) fn drop_paths(payload: &Value) -> Result<Value, String> {
+pub(in crate::node) fn drop_paths(payload: &Value) -> Result<Value, String> {
     let sources = payload
         .get("paths")
         .and_then(Value::as_array)

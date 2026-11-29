@@ -373,10 +373,20 @@ pub(crate) async fn node_request(
         return windows_file_icons::get_file_icons(&payload);
     }
     #[cfg(target_os = "windows")]
-    if let Some(result) =
-        windows_file_clipboard::dispatch(&method, &payload, Arc::clone(&state.0)).await?
-    {
-        return Ok(result);
+    if matches!(
+        method.as_str(),
+        "copy-files" | "cut-files" | "paste-files" | "get-cut-paths" | "clear-cut"
+    ) {
+        let desktop = app
+            .get_webview_window("desktop")
+            .ok_or_else(|| "The desktop window is unavailable for clipboard access".to_string())?;
+        let owner = desktop
+            .hwnd()
+            .map_err(|error| format!("Could not read the desktop window handle: {error}"))?
+            .0 as usize;
+        if let Some(result) = windows_file_clipboard::dispatch(&method, &payload, owner).await? {
+            return Ok(result);
+        }
     }
     if let Some(result) = filesystem::dispatch(&method, &payload)? {
         return Ok(result);

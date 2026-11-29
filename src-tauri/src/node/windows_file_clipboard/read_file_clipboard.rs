@@ -1,6 +1,6 @@
 use windows::{
     Win32::{
-        Foundation::HGLOBAL,
+        Foundation::{HGLOBAL, HWND},
         System::{
             DataExchange::{
                 GetClipboardData, IsClipboardFormatAvailable, RegisterClipboardFormatW,
@@ -15,8 +15,8 @@ use windows::{
 
 use super::{clipboard_snapshot::ClipboardSnapshot, with_open_clipboard::with_open_clipboard};
 
-pub(super) fn read_file_clipboard() -> Result<ClipboardSnapshot, String> {
-    with_open_clipboard(|| unsafe {
+pub(super) fn read_file_clipboard(owner: HWND) -> Result<ClipboardSnapshot, String> {
+    with_open_clipboard(owner, || unsafe {
         let file_format = CF_HDROP.0 as u32;
         if IsClipboardFormatAvailable(file_format).is_err() {
             return Ok(ClipboardSnapshot {
@@ -26,14 +26,11 @@ pub(super) fn read_file_clipboard() -> Result<ClipboardSnapshot, String> {
         }
         let file_data = GetClipboardData(file_format)
             .map_err(|error| format!("Could not read Windows file clipboard paths: {error}"))?;
-        let file_memory = HGLOBAL(file_data.0);
-        let file_pointer = GlobalLock(file_memory);
-        if file_pointer.is_null() {
-            return Err("Could not lock Windows file clipboard paths".to_string());
-        }
-
         let drop_handle = HDROP(file_data.0);
         let file_count = DragQueryFileW(drop_handle, u32::MAX, None);
+        if file_count == 0 {
+            return Err("Windows CF_HDROP contains no file paths".to_string());
+        }
         let mut paths = Vec::with_capacity(file_count as usize);
         for index in 0..file_count {
             let length = DragQueryFileW(drop_handle, index, None) as usize;
@@ -48,8 +45,6 @@ pub(super) fn read_file_clipboard() -> Result<ClipboardSnapshot, String> {
                 )));
             }
         }
-        let _ = GlobalUnlock(file_memory);
-
         let effect_format = RegisterClipboardFormatW(w!("Preferred DropEffect"));
         let is_cut = if effect_format == 0 || IsClipboardFormatAvailable(effect_format).is_err() {
             false

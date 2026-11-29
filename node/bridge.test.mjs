@@ -10,6 +10,28 @@ import { handleRequest, startFileServer } from './bridge.mjs';
 import { zipAndSplit } from '../componentapps/omni-archiver/zip.js';
 import buildComponentApps from '../main/vite_build.js';
 import { resolveForDisplay } from '../src/viewRuntime/paths.js';
+import shortcutFromKeyboardEvent from '../componentapps/desktop/components/FileView/shortcutFromKeyboardEvent.mjs';
+
+test('maps file-manager keyboard shortcuts without intercepting text editing', () => {
+  assert.deepEqual(shortcutFromKeyboardEvent({ key: 'с', code: 'KeyC', ctrlKey: true }), {
+    action: 'copy',
+    shift: false,
+  });
+  assert.deepEqual(shortcutFromKeyboardEvent({ key: 'м', code: 'KeyV', ctrlKey: true }), {
+    action: 'paste',
+    shift: false,
+  });
+  assert.deepEqual(shortcutFromKeyboardEvent({ key: 'Delete', code: 'Delete', shiftKey: true }), {
+    action: 'delete',
+    shift: true,
+  });
+  assert.equal(shortcutFromKeyboardEvent({
+    key: 'м',
+    code: 'KeyV',
+    ctrlKey: true,
+    target: { tagName: 'INPUT' },
+  }), null);
+});
 
 test('executes preload and content scripts from their generated entry functions', async () => {
   const runtimeTemplate = await readFile(

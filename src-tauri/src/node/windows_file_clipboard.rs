@@ -13,6 +13,7 @@ mod set_file_clipboard;
 mod validate_clipboard_paths;
 #[cfg(test)]
 mod validate_clipboard_paths_tests;
+mod validate_paste_destination;
 mod with_open_clipboard;
 
 pub(super) use dispatch::dispatch;

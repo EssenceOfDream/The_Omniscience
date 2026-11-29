@@ -16,6 +16,7 @@ mod tests;
 mod write_dropped_files;
 
 pub(super) use dispatch::dispatch;
+pub(in crate::node) use drop_paths::drop_paths;
 
 pub(crate) fn resolve_absolute_path(
     value: Option<&str>,
