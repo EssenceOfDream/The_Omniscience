@@ -1,4 +1,3 @@
-use std::sync::Arc;
 use std::{fs, path::PathBuf};
 
 use serde_json::{Map, Value, json};
@@ -7,10 +6,7 @@ use tauri::{
     menu::{MenuBuilder, MenuItemBuilder},
 };
 
-use crate::{
-    node::{NodeBridge, call_node},
-    state::DesktopContextMenuState,
-};
+use crate::state::DesktopContextMenuState;
 
 #[tauri::command]
 pub(crate) async fn start_file_drag(
@@ -217,10 +213,7 @@ pub(crate) fn show_desktop_context_menu(
 }
 
 #[tauri::command]
-pub(crate) async fn get_file_icons(
-    state: State<'_, NodeBridge>,
-    paths: Vec<String>,
-) -> Result<Value, String> {
+pub(crate) async fn get_file_icons(paths: Vec<String>) -> Result<Value, String> {
     let entries = tauri::async_runtime::spawn_blocking(move || inspect_icon_paths(paths))
         .await
         .map_err(|error| format!("File icon validation task failed: {error}"))??;
@@ -232,23 +225,15 @@ pub(crate) async fn get_file_icons(
             .filter(|(_, exists)| *exists)
             .map(|(path, _)| json!({ "id": path, "path": path }))
             .collect::<Vec<_>>();
-        if requests.is_empty() {
-            json!({})
-        } else {
-            call_node(
-                Arc::clone(&state.0),
-                "get-windows-file-icons".to_string(),
-                json!({ "requests": requests }),
-            )
-            .await?
-        }
+        tauri::async_runtime::spawn_blocking(move || {
+            crate::node::windows_file_icons::get_file_icons(&json!({ "requests": requests }))
+        })
+        .await
+        .map_err(|error| format!("File icon extraction task failed: {error}"))??
     };
 
     #[cfg(not(target_os = "windows"))]
-    let extracted_icons: Option<Value> = {
-        let _ = state;
-        None
-    };
+    let extracted_icons: Option<Value> = None;
 
     #[cfg(target_os = "windows")]
     let extracted_icons = Some(extracted_icons);

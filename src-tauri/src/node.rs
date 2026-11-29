@@ -24,6 +24,8 @@ mod windows_everything;
 #[cfg(target_os = "windows")]
 mod windows_file_clipboard;
 #[cfg(target_os = "windows")]
+pub(crate) mod windows_file_icons;
+#[cfg(target_os = "windows")]
 mod windows_native_apps;
 mod windows_settings;
 mod windows_uwp;
@@ -330,15 +332,12 @@ pub(crate) async fn node_request(
             tauri::async_runtime::spawn_blocking(crate::windows::enumerate_native_windows)
                 .await
                 .map_err(|error| format!("Native window enumeration task failed: {error}"))??;
-        return call_node(
-            Arc::clone(&state.0),
-            "format-native-windows".to_string(),
-            json!({
-                "windows": windows,
-                "hidden": method == "list-hidden-windows",
-            }),
-        )
-        .await;
+        let hidden = method == "list-hidden-windows";
+        return tauri::async_runtime::spawn_blocking(move || {
+            windows_file_icons::format_native_windows(&windows, hidden)
+        })
+        .await
+        .map_err(|error| format!("Native window formatting task failed: {error}"))?;
     }
     #[cfg(not(target_os = "windows"))]
     if method == "list-native-windows" || method == "list-hidden-windows" {
@@ -368,6 +367,10 @@ pub(crate) async fn node_request(
         {
             return Err("Launching Windows apps is only supported on Windows".to_string());
         }
+    }
+    #[cfg(target_os = "windows")]
+    if method == "get-windows-file-icons" {
+        return windows_file_icons::get_file_icons(&payload);
     }
     #[cfg(target_os = "windows")]
     if let Some(result) =

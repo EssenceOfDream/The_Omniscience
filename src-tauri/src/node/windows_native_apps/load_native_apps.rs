@@ -56,7 +56,7 @@ pub(super) async fn load_native_apps(runtime: Arc<Mutex<NodeRuntime>>) -> Result
     .await
     .map_err(|error| format!("Native app discovery task failed: {error}"))??;
 
-    let icons = request_icons(Arc::clone(&runtime), &apps).await?;
+    let icons = request_icons(&apps).await?;
     let mut apps = apps;
     for app in &mut apps {
         let icon = app

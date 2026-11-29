@@ -27,7 +27,9 @@ zip = { version = "2.6", default-features = false, features = ["deflate"] }
 tauri-plugin-dialog = "2.8.4"
 
 [target.'cfg(target_os = "windows")'.dependencies]
+base64 = "0.23"
 quick-xml = "0.42"
+png = "0.18"
 windows = { version = "0.62.2", features = [
   "ApplicationModel",
   "ApplicationModel_Core",
@@ -39,6 +41,7 @@ windows = { version = "0.62.2", features = [
   "Win32_System_Com",
   "Win32_System_Com_StructuredStorage",
   "Win32_System_DataExchange",
+  "Win32_Storage_FileSystem",
   "Win32_System_Memory",
   "Win32_System_Ole",
   "Win32_System_SystemServices",

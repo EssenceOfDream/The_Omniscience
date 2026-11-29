@@ -7,7 +7,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { WebSocket } from 'ws';
 import { handleRequest, startFileServer } from './bridge.mjs';
-import extractWindowsAppIcons from './extractWindowsAppIcons.mjs';
 import { zipAndSplit } from '../componentapps/omni-archiver/zip.js';
 import buildComponentApps from '../main/vite_build.js';
 import { resolveForDisplay } from '../src/viewRuntime/paths.js';
@@ -658,58 +657,6 @@ test('serves local app pages without bypassing the extension content-script runt
   }
 });
 
-test('returns cached Windows shell icons for desktop files and folders', async () => {
-  const paths = ['C:\\sample.txt', 'C:\\folder'];
-  const requests = paths.map((path) => ({ id: path, path }));
-  const iconRequests = [];
-  const context = {
-    async extractWindowsAppIcons(requests) {
-      iconRequests.push(requests);
-      return new Map(requests.map((request) => [
-        request.id,
-        { dataUrl: `data:image/png;base64,${Buffer.from(path.basename(request.path)).toString('base64')}` },
-      ]));
-    },
-  };
-  const icons = await handleRequest({
-    method: 'get-windows-file-icons',
-    payload: { requests },
-  }, context);
-  const cachedIcons = await handleRequest({
-    method: 'get-windows-file-icons',
-    payload: { requests },
-  }, context);
-  assert.deepEqual(icons, Object.fromEntries(paths.map((filePath) => [
-    filePath,
-    `data:image/png;base64,${Buffer.from(path.basename(filePath)).toString('base64')}`,
-  ])));
-  assert.deepEqual(cachedIcons, icons);
-  assert.equal(iconRequests.length, 1);
-  assert.equal(iconRequests[0].length, paths.length);
-});
-
-test('uses the reusable Windows icon host for icon extraction batches', async () => {
-  const calls = [];
-  const context = {
-    windowsAppIconHost: {
-      async request(requests) {
-        calls.push(requests);
-        return requests.map(({ id }) => ({ id, dataUrl: `data:image/png;base64,${id}` }));
-      },
-    },
-  };
-  const requests = [{ id: 'one', path: 'C:\\one.txt' }];
-
-  const icons = await extractWindowsAppIcons(requests, context);
-
-  assert.deepEqual([...icons], [['one', {
-    id: 'one',
-    dataUrl: 'data:image/png;base64,one',
-  }]]);
-  assert.equal(calls.length, 1);
-  assert.equal(calls[0], requests);
-});
-
 test('returns an explicit error for unknown sidecar methods', async () => {
   await assert.rejects(
     handleRequest({ method: 'delete-everything' }, 'C:\\Omniscience'),
@@ -724,120 +671,6 @@ test('leaves native app discovery and launch to the Rust host', async () => {
       /Unknown Node\.js sidecar method/,
     );
   }
-});
-
-test('formats only windows hidden from the Windows taskbar', async () => {
-  const iconRequests = [];
-  const context = {
-    projectRoot: 'C:\\Omniscience',
-    platform: 'win32',
-    async extractWindowsAppIcons(requests) {
-      iconRequests.push(...requests);
-      return new Map(requests.map((request) => [
-        request.id,
-        { dataUrl: 'data:image/png;base64,hidden-window' },
-      ]));
-    },
-  };
-
-  const windows = await handleRequest({
-    method: 'format-native-windows',
-    payload: {
-      hidden: true,
-      windows: [
-        {
-          id: '101',
-          title: 'Hidden player',
-          pid: 12,
-          imagePath: 'C:\\Apps\\player.exe',
-          taskbarHidden: true,
-          minimized: true,
-          maximized: false,
-          focused: false,
-        },
-        { id: '102', title: 'Visible app', taskbarHidden: false, maximized: false },
-      ],
-    },
-  }, context);
-  assert.deepEqual(windows, [{
-    id: '101',
-    title: 'Hidden player',
-    processName: 'player',
-    icon: 'data:image/png;base64,hidden-window',
-    pid: 12,
-    minimized: true,
-    maximized: false,
-    focused: false,
-  }]);
-
-  assert.deepEqual(iconRequests.map(({ path: iconPath }) => iconPath), [
-    'C:\\Apps\\player.exe',
-  ]);
-});
-
-test('formats visible native app windows for the window controls', async () => {
-  const iconRequests = [];
-  const context = {
-    projectRoot: 'C:\\Omniscience',
-    platform: 'win32',
-    async extractWindowsAppIcons(requests) {
-      iconRequests.push(...requests);
-      return new Map(requests.map((request) => [
-        request.id,
-        { dataUrl: 'data:image/png;base64,visible-window' },
-      ]));
-    },
-  };
-
-  const windows = await handleRequest({
-    method: 'format-native-windows',
-    payload: {
-      hidden: false,
-      windows: [
-        {
-          id: '201',
-          title: 'Visible app',
-          pid: 24,
-          imagePath: 'C:\\Apps\\visible.exe',
-          visible: true,
-          taskbarHidden: false,
-          focused: true,
-          maximized: false,
-          x: 10,
-          y: 20,
-          width: 800,
-          height: 600,
-        },
-        { id: '202', title: 'Hidden app', visible: true, taskbarHidden: true },
-        { id: '203', title: 'Invisible app', visible: false, taskbarHidden: false },
-      ],
-    },
-  }, context);
-  assert.deepEqual(windows.map(({ id, title, processName, focused }) => ({
-    id, title, processName, focused,
-  })), [{
-    id: '201',
-    title: 'Visible app',
-    processName: 'visible',
-    focused: true,
-  }]);
-  assert.equal(windows[0].icon, 'data:image/png;base64,visible-window');
-  assert.deepEqual(iconRequests.map(({ path: iconPath }) => iconPath), [
-    'C:\\Apps\\visible.exe',
-  ]);
-});
-
-test('rejects native window formatting off Windows', async () => {
-  await assert.rejects(
-    handleRequest(
-      {
-        method: 'format-native-windows',
-        payload: { windows: [], hidden: true },
-      },
-      { projectRoot: 'C:\\Omniscience', platform: 'linux' },
-    ),
-    /only supported on Windows/,
-  );
 });
 
 test('does not expose filesystem methods now handled by the Rust host', async () => {
@@ -858,6 +691,8 @@ test('does not expose filesystem methods now handled by the Rust host', async ()
     'open-extension-popup',
     'get-file-icon',
     'get-file-icons',
+    'get-windows-file-icons',
+    'format-native-windows',
     'open-path',
     'open-with',
     'reveal-path',

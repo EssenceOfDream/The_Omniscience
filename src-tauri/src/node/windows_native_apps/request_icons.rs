@@ -1,13 +1,8 @@
-use std::sync::{Arc, Mutex};
-
 use serde_json::{Value, json};
 
-use crate::node::{NodeRuntime, call_node};
+use crate::node::windows_file_icons;
 
-pub(super) async fn request_icons(
-    runtime: Arc<Mutex<NodeRuntime>>,
-    apps: &[Value],
-) -> Result<Value, String> {
+pub(super) async fn request_icons(apps: &[Value]) -> Result<Value, String> {
     let requests = apps
         .iter()
         .filter_map(|app| {
@@ -21,10 +16,9 @@ pub(super) async fn request_icons(
     if requests.is_empty() {
         return Ok(json!({}));
     }
-    call_node(
-        runtime,
-        "get-windows-file-icons".to_string(),
-        json!({ "requests": requests }),
-    )
+    tauri::async_runtime::spawn_blocking(move || {
+        windows_file_icons::get_file_icons(&json!({ "requests": requests }))
+    })
     .await
+    .map_err(|error| format!("Native app icon task failed: {error}"))?
 }
