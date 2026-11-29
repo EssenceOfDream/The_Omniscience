@@ -1,0 +1,6 @@
+mod configure_program_window_taskbar;
+mod set_window_app_user_model_id;
+mod taskbar_icon_initialization_script;
+
+pub(crate) use configure_program_window_taskbar::configure_program_window_taskbar;
+pub(crate) use taskbar_icon_initialization_script::taskbar_icon_initialization_script;

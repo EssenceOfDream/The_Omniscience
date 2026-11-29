@@ -157,7 +157,13 @@ pub(crate) fn component_app_init_script(
     startResize: () => {},
     sendResizeMove: () => {},
     endResize: () => {},
-    window_minimize: () => window.__TAURI__.window.getCurrentWindow().minimize(),
+    window_minimize: () => {
+      const current = window.__TAURI__.window.getCurrentWindow();
+      return window.__TAURI__.core.invoke("manage_program_window", {
+        label: current.label,
+        action: "minimize",
+      });
+    },
     window_maximize: () => window.__TAURI__.window.getCurrentWindow().toggleMaximize(),
     window_close: () => window.__TAURI__.window.getCurrentWindow().close(),
   };

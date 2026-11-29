@@ -1,9 +1,8 @@
-use serde_json::{Value, json};
-
 use super::{
     perform_window_action::perform_window_action, validate_window_action::validate_window_action,
 };
 use crate::windows::is_native_window_listed;
+use serde_json::{Value, json};
 
 pub(in crate::node) fn manage_window(payload: &Value, is_hidden: bool) -> Result<Value, String> {
     let (id, action) = validate_window_action(payload, is_hidden)?;

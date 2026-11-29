@@ -90,7 +90,6 @@ $drawingAssembly = [Reflection.Assembly]::LoadWithPartialName('System.Drawing')
 if (-not $drawingAssembly) { throw 'System.Drawing is unavailable.' }
 Add-Type -TypeDefinition $iconSource -ReferencedAssemblies $drawingAssembly.Location -ErrorAction Stop
 $shell = New-Object -ComObject WScript.Shell
-$shell = New-Object -ComObject WScript.Shell
 while ($line = [Console]::In.ReadLine()) {
     try {
         $inputObject = ConvertFrom-Json -InputObject $line
