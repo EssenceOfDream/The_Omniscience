@@ -11,7 +11,7 @@ use crate::theme::{current_theme_settings, window_chrome_initialization_script};
 use super::{
     super::{
         build_decoration_window, build_root_window, build_underlay_window, close_decoration,
-        close_underlay, root_label, sync_decoration_bounds, sync_underlay_bounds,
+        close_underlay, root_label, sync_decoration_bounds,
     },
     is_supported_popup_url,
     popup_window_id::POPUP_WINDOW_ID,
@@ -90,8 +90,6 @@ pub(super) fn popup_window_handler(
                 None
             }
         };
-        let owner = underlay.as_ref().unwrap_or(&root);
-
         let builder =
             WebviewWindowBuilder::new(&app, label.clone(), WebviewUrl::External(url.clone()))
                 .window_features(features)
@@ -108,7 +106,7 @@ pub(super) fn popup_window_handler(
                         eprintln!("[popup] could not update window title: {error}");
                     }
                 })
-                .parent(owner);
+                .parent(&root);
 
         let builder = match builder {
             Ok(builder) => builder,
@@ -179,13 +177,9 @@ pub(super) fn popup_window_handler(
                         if let Err(error) = sync_decoration_bounds(&event_app, &window_label) {
                             eprintln!("[popup] decoration sync failed for {window_label}: {error}");
                         }
-                        if let Err(error) = sync_underlay_bounds(&event_app, &window_label) {
-                            eprintln!("[popup] underlay sync failed for {window_label}: {error}");
-                        }
                     }
                     WindowEvent::Focused(_) => {
                         let _ = sync_decoration_bounds(&event_app, &window_label);
-                        let _ = sync_underlay_bounds(&event_app, &window_label);
                         if let Err(error) = event_app.emit("managed-windows-changed", ()) {
                             eprintln!(
                                 "[popup] could not notify workspace about window changes: {error}"
@@ -199,10 +193,12 @@ pub(super) fn popup_window_handler(
                 if let Err(error) = build_decoration_window(&app_handle, &label) {
                     eprintln!("[popup] could not create decoration for {label}: {error}");
                 }
-
                 if underlay.is_some() {
-                    if let Err(error) = sync_underlay_bounds(&app_handle, &label) {
-                        eprintln!("[popup] underlay sync failed for {label}: {error}");
+                    if let Err(error) = super::super::underlay_bounds_monitor::start(
+                        app_handle.clone(),
+                        label.clone(),
+                    ) {
+                        eprintln!("[popup] could not monitor underlay bounds for {label}: {error}");
                     }
                 }
 

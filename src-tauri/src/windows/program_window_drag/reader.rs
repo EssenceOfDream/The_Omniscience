@@ -14,6 +14,14 @@ use super::{
     coalescer::DragCoalescer,
 };
 
+fn constrain_bounds(bounds: DragBounds, mode: &str) -> Result<DragBounds, String> {
+    if mode == "move" {
+        Ok(bounds)
+    } else {
+        clamp_to_work_area(bounds)
+    }
+}
+
 pub(super) fn read_drag_updates(
     hwnd: usize,
     initial: DragBounds,
@@ -39,7 +47,7 @@ pub(super) fn read_drag_updates(
                 min_width,
                 min_height,
             );
-            match clamp_to_work_area(next) {
+            match constrain_bounds(next, &mode) {
                 Ok(bounds) => {
                     if let Err(error) = coalescer.set_pending(bounds) {
                         eprintln!("{error}");
@@ -60,5 +68,21 @@ pub(super) fn read_drag_updates(
     }
     if let Err(error) = remove_active_drag(hwnd) {
         eprintln!("{error}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn movement_keeps_bounds_partially_outside_the_work_area() {
+        let bounds = DragBounds {
+            x: -120,
+            y: 80,
+            width: 800,
+            height: 600,
+        };
+        assert_eq!(constrain_bounds(bounds, "move"), Ok(bounds));
     }
 }

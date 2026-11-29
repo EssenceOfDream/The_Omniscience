@@ -19,7 +19,6 @@ use super::{
     super::{
         build_decoration_window, build_root_window, build_underlay_window, close_decoration,
         close_underlay, configure_overlay_builder, root_label, sync_decoration_bounds,
-        sync_underlay_bounds,
     },
     popup_window_handler,
     program_window_id::PROGRAM_WINDOW_ID,
@@ -223,7 +222,7 @@ pub(crate) async fn open_program(
         (label, builder)
     };
 
-    // Root owns the acrylic underlay, which owns the content window.
+    // The root owns the acrylic underlay and the content window directly.
     let root = if need_decoration {
         let root_lbl = root_label(&label);
         Some(
@@ -245,15 +244,12 @@ pub(crate) async fn open_program(
     } else {
         None
     };
-    let owner = underlay.as_ref().or(root.as_ref());
-    let builder = if let Some(owner) = owner {
-        match builder.parent(owner) {
+    let builder = if let Some(root) = root.as_ref() {
+        match builder.parent(root) {
             Ok(builder) => builder,
             Err(error) => {
                 close_underlay(&app, &label);
-                if let Some(root) = root.as_ref() {
-                    let _ = root.close();
-                }
+                let _ = root.close();
                 return Err(format!("Could not attach {label} to its owner: {error}"));
             }
         }
@@ -323,10 +319,11 @@ pub(crate) async fn open_program(
         if let Err(error) = build_decoration_window(&app, &label) {
             eprintln!("[decoration] could not create decoration for {label}: {error}");
         }
-        if underlay.is_some() {
-            if let Err(error) = sync_underlay_bounds(&app, &label) {
-                eprintln!("[underlay] sync failed for {label}: {error}");
-            }
+    }
+    if underlay.is_some() {
+        if let Err(error) = super::super::underlay_bounds_monitor::start(app.clone(), label.clone())
+        {
+            eprintln!("[underlay] could not monitor bounds for {label}: {error}");
         }
     }
 
@@ -361,15 +358,11 @@ pub(crate) async fn open_program(
                 if let Err(error) = sync_decoration_bounds(&app_handle, &window_label) {
                     eprintln!("[decoration] sync failed for {window_label}: {error}");
                 }
-                if let Err(error) = sync_underlay_bounds(&app_handle, &window_label) {
-                    eprintln!("[underlay] sync failed for {window_label}: {error}");
-                }
             }
         }
         WindowEvent::Focused(_) => {
             if has_decoration {
                 let _ = sync_decoration_bounds(&app_handle, &window_label);
-                let _ = sync_underlay_bounds(&app_handle, &window_label);
             }
             let _ = app_handle.emit("managed-windows-changed", ());
         }

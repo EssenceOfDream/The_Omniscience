@@ -40,6 +40,7 @@ mod program_window;
 mod program_window_drag;
 #[cfg(target_os = "windows")]
 mod shell_window_layer;
+mod underlay_bounds_monitor;
 
 #[cfg(target_os = "windows")]
 pub(crate) use explorer_fullscreen::is_foreground_fullscreen_on_taskbar_monitor;
@@ -441,57 +442,6 @@ fn build_underlay_window(
 
     let _ = underlay.set_ignore_cursor_events(true);
     Ok(underlay)
-}
-
-fn sync_underlay_bounds(app: &AppHandle, main_label: &str) -> Result<(), String> {
-    let Some(underlay) = app.get_webview_window(&underlay_label(main_label)) else {
-        return Ok(());
-    };
-    let Some(main) = app.get_webview_window(main_label) else {
-        return Ok(());
-    };
-
-    if main.is_minimized().unwrap_or(false) {
-        let _ = underlay.hide();
-        return Ok(());
-    }
-
-    let Some((x, y, width, height)) = underlay_bounds(app, main_label)? else {
-        return Ok(());
-    };
-
-    let scale_factor = main.scale_factor().map_err(|e| e.to_string())?;
-
-    let target_position = tauri::LogicalPosition::new(x, y);
-    let current_position = underlay
-        .inner_position()
-        .map_err(|e| e.to_string())?
-        .to_logical::<f64>(scale_factor);
-    if (current_position.x - target_position.x).abs() > 0.25
-        || (current_position.y - target_position.y).abs() > 0.25
-    {
-        underlay
-            .set_position(tauri::Position::Logical(target_position))
-            .map_err(|e| e.to_string())?;
-    }
-
-    let target_size = tauri::LogicalSize::new(width, height);
-    let current_size = underlay
-        .inner_size()
-        .map_err(|e| e.to_string())?
-        .to_logical::<f64>(scale_factor);
-    if (current_size.width - target_size.width).abs() > 0.25
-        || (current_size.height - target_size.height).abs() > 0.25
-    {
-        underlay
-            .set_size(tauri::Size::Logical(target_size))
-            .map_err(|e| e.to_string())?;
-    }
-
-    if !underlay.is_visible().unwrap_or(false) {
-        let _ = underlay.show();
-    }
-    Ok(())
 }
 
 fn close_underlay(app: &AppHandle, main_label: &str) {

@@ -35,17 +35,7 @@ pub(super) fn apply_drag_updates(hwnd: usize, coalescer: Arc<DragCoalescer>) {
             break;
         }
 
-        if let Err(error) = unsafe {
-            SetWindowPos(
-                window,
-                None,
-                bounds.x,
-                bounds.y,
-                bounds.width,
-                bounds.height,
-                SWP_NOACTIVATE | SWP_NOZORDER | SWP_ASYNCWINDOWPOS,
-            )
-        } {
+        if let Err(error) = set_window_bounds(window, bounds, true) {
             eprintln!("Could not update window bounds during drag: {error}");
             break;
         }
@@ -59,19 +49,32 @@ pub(super) fn apply_drag_updates(hwnd: usize, coalescer: Arc<DragCoalescer>) {
 
     if unsafe { IsWindow(Some(window)) }.as_bool() {
         if let Some(bounds) = last_bounds {
-            if let Err(error) = unsafe {
-                SetWindowPos(
-                    window,
-                    None,
-                    bounds.x,
-                    bounds.y,
-                    bounds.width,
-                    bounds.height,
-                    SWP_NOACTIVATE | SWP_NOZORDER,
-                )
-            } {
+            if let Err(error) = set_window_bounds(window, bounds, false) {
                 eprintln!("Could not apply the final window bounds after dragging: {error}");
             }
         }
+    }
+}
+
+fn set_window_bounds(
+    window: HWND,
+    bounds: DragBounds,
+    asynchronous: bool,
+) -> windows::core::Result<()> {
+    let flags = if asynchronous {
+        SWP_NOACTIVATE | SWP_NOZORDER | SWP_ASYNCWINDOWPOS
+    } else {
+        SWP_NOACTIVATE | SWP_NOZORDER
+    };
+    unsafe {
+        SetWindowPos(
+            window,
+            None,
+            bounds.x,
+            bounds.y,
+            bounds.width,
+            bounds.height,
+            flags,
+        )
     }
 }

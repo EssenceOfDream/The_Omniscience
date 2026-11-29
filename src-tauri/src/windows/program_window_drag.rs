@@ -108,7 +108,9 @@ pub(super) fn prepare(
         height,
     };
 
-    let (cursor_x, cursor_y) = cursor_position(initial, mode, direction);
+    let dpi = unsafe { GetDpiForWindow(native_window) };
+    let dpi = if dpi == 0 { 96 } else { dpi };
+    let (cursor_x, cursor_y) = cursor_position(initial, mode, direction, dpi, window.is_some());
     if unsafe { SetCursorPos(cursor_x, cursor_y) }.is_err() {
         return Ok(json!({
             "ok": false,
@@ -125,10 +127,9 @@ pub(super) fn prepare(
         }));
     }
 
-    let dpi = unsafe { GetDpiForWindow(native_window) };
-    let dpi: f64 = if dpi == 0 { 96.0 } else { dpi as f64 };
-    let min_width = (120.0 * dpi / 96.0).round_ties_even() as i32;
-    let min_height = (80.0 * dpi / 96.0).round_ties_even() as i32;
+    let dpi_scale = dpi as f64 / 96.0;
+    let min_width = (120.0 * dpi_scale).round_ties_even() as i32;
+    let min_height = (80.0 * dpi_scale).round_ties_even() as i32;
     let coalescer = Arc::new(DragCoalescer::default());
 
     {

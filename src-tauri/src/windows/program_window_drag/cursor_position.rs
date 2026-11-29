@@ -1,10 +1,26 @@
 use super::bounds::DragBounds;
 
-pub(super) fn cursor_position(bounds: DragBounds, mode: &str, direction: &str) -> (i32, i32) {
+const TITLEBAR_HEIGHT_LOGICAL: f64 = 24.0;
+const TITLEBAR_TOP_OFFSET_LOGICAL: f64 = 1.0 - TITLEBAR_HEIGHT_LOGICAL;
+
+pub(super) fn cursor_position(
+    bounds: DragBounds,
+    mode: &str,
+    direction: &str,
+    dpi: u32,
+    has_custom_titlebar: bool,
+) -> (i32, i32) {
     let x = bounds.x + bounds.width / 2;
-    let y = bounds.y + 20.min((bounds.height / 3).max(1));
+    let titlebar_center_y = if has_custom_titlebar {
+        let dpi_scale = dpi as f64 / 96.0;
+        let titlebar_top = bounds.y + (TITLEBAR_TOP_OFFSET_LOGICAL * dpi_scale).round() as i32;
+        let titlebar_height = (TITLEBAR_HEIGHT_LOGICAL * dpi_scale).round() as i32;
+        titlebar_top + titlebar_height / 2
+    } else {
+        bounds.y + 20.min((bounds.height / 3).max(1))
+    };
     if mode != "resize" {
-        return (x, y);
+        return (x, titlebar_center_y);
     }
 
     match direction {
@@ -16,7 +32,7 @@ pub(super) fn cursor_position(bounds: DragBounds, mode: &str, direction: &str) -
         "s" => (x, bounds.y + bounds.height - 1),
         "sw" => (bounds.x, bounds.y + bounds.height - 1),
         "w" => (bounds.x, bounds.y + bounds.height / 2),
-        _ => (x, y),
+        _ => (x, titlebar_center_y),
     }
 }
 
@@ -32,7 +48,9 @@ mod tests {
             width: 800,
             height: 600,
         };
-        assert_eq!(cursor_position(bounds, "move", ""), (500, 140));
+        assert_eq!(cursor_position(bounds, "move", "", 96, true), (500, 109));
+        assert_eq!(cursor_position(bounds, "move", "", 192, true), (500, 98));
+        assert_eq!(cursor_position(bounds, "move", "", 96, false), (500, 140));
         for (direction, expected) in [
             ("nw", (100, 120)),
             ("n", (500, 120)),
@@ -43,7 +61,10 @@ mod tests {
             ("s", (500, 719)),
             ("se", (899, 719)),
         ] {
-            assert_eq!(cursor_position(bounds, "resize", direction), expected);
+            assert_eq!(
+                cursor_position(bounds, "resize", direction, 96, true),
+                expected
+            );
         }
     }
 }
