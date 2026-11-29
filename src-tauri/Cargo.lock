@@ -6,6 +6,7 @@ version = 4
 name = "The_Omniscience"
 version = "13.5.0"
 dependencies = [
+ "quick-xml",
  "serde",
  "serde_json",
  "tauri",

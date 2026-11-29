@@ -28,9 +28,8 @@ use crate::{
     componentapp::componentapp_request,
     desktop::{get_file_icons, show_desktop_context_menu, start_file_drag, trash_path},
     extensions::{
-        EXTENSION_INIT_SCRIPT, build_extension_initialization_script,
-        extension_storage_get, extension_storage_set, extension_target_for_webview,
-        read_extension_storage_for_app,
+        EXTENSION_INIT_SCRIPT, build_extension_initialization_script, extension_storage_get,
+        extension_storage_set, extension_target_for_webview, read_extension_storage_for_app,
     },
     node::{NodeBridge, node_request, request_node, start_node_bridge},
     state::{
@@ -42,16 +41,12 @@ use crate::{
         window_chrome_initialization_script,
     },
     windows::{
-        close_overview, get_program_window_settings, list_program_windows, manage_program_window,
-        open_overview, open_program, open_program_devtools, open_window_settings,
-        prepare_native_window_drag, prepare_program_window_drag, reload_program_window,
-        set_program_taskbar_icon, set_program_window_bounds,
-        set_program_window_layer, toggle_overview, decoration_minimize,
-        decoration_toggle_maximize,
-        decoration_close,
-        decoration_start_move,
-        decoration_start_resize,
-        decoration_state,
+        close_overview, decoration_close, decoration_minimize, decoration_start_move,
+        decoration_start_resize, decoration_state, decoration_toggle_maximize,
+        get_program_window_settings, list_program_windows, manage_program_window, open_overview,
+        open_program, open_program_devtools, open_window_settings, prepare_native_window_drag,
+        prepare_program_window_drag, reload_program_window, set_program_taskbar_icon,
+        set_program_window_bounds, set_program_window_layer, toggle_overview,
     },
     workspace::{
         configure_workspace_windows, set_controls_cross_mode, start_native_workspace_window_setup,
@@ -79,14 +74,17 @@ pub fn run() {
                 .as_array()
                 .map(|extensions| {
                     extensions.iter().any(|extension| {
-                        extension.get("id").and_then(serde_json::Value::as_str) == Some("omni-theme")
+                        extension.get("id").and_then(serde_json::Value::as_str)
+                            == Some("omni-theme")
                     })
                 })
                 .unwrap_or(false);
             EXTENSION_INIT_SCRIPT.set(extension_script).map_err(|_| {
                 std::io::Error::other("Chromium extensions were already initialized")
             })?;
-            app.manage(NodeBridge(std::sync::Arc::new(std::sync::Mutex::new(runtime))));
+            app.manage(NodeBridge(std::sync::Arc::new(std::sync::Mutex::new(
+                runtime,
+            ))));
             app.manage(ProgramWindowIcons(std::sync::Mutex::new(
                 std::collections::HashMap::new(),
             )));

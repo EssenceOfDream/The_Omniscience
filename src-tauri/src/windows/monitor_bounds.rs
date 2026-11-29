@@ -2,7 +2,7 @@ use std::mem::size_of;
 
 use windows::Win32::{
     Foundation::{HWND, RECT},
-    Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST},
+    Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow},
 };
 
 pub(super) fn get_monitor_bounds(hwnd: usize, window_name: &str) -> Result<RECT, String> {

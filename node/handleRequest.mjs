@@ -1,8 +1,5 @@
 import path from 'node:path';
 import getExtensionRuntime from './getExtensionRuntime.mjs';
-import listNativeApps from './listNativeApps.mjs';
-import launchNativeApp from './launchNativeApp.mjs';
-import getNativeAppLaunchTarget from './getNativeAppLaunchTarget.mjs';
 import invokeComponentappIpc from './invokeComponentappIpc.mjs';
 import formatNativeWindows from './formatNativeWindows.mjs';
 import setDesktopClipboard from './setDesktopClipboard.mjs';
@@ -28,25 +25,6 @@ export default async function (request, context) {
   }
   if (request?.method === 'componentapp-ipc') {
     return invokeComponentappIpc(request.payload, context);
-  }
-  if (request?.method === 'list-native-apps') {
-    const apps = await listNativeApps(context);
-    return apps.map(({ id, name, launchType, icon }) => ({
-      id,
-      name,
-      title: name,
-      category: 'native',
-      entryPoint: null,
-      launchable: true,
-      launchType,
-      icon,
-    }));
-  }
-  if (request?.method === 'launch-native-app') {
-    return launchNativeApp(request.payload, context);
-  }
-  if (request?.method === 'get-native-app-launch-target') {
-    return getNativeAppLaunchTarget(request.payload, context);
   }
   if (request?.method === 'get-windows-file-icons') {
     const requests = request.payload?.requests;

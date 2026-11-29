@@ -1,5 +1,5 @@
-use std::{fs, path::PathBuf};
 use std::sync::Arc;
+use std::{fs, path::PathBuf};
 
 use serde_json::{Map, Value, json};
 use tauri::{
@@ -13,7 +13,10 @@ use crate::{
 };
 
 #[tauri::command]
-pub(crate) async fn start_file_drag(window: WebviewWindow, paths: Vec<String>) -> Result<(), String> {
+pub(crate) async fn start_file_drag(
+    window: WebviewWindow,
+    paths: Vec<String>,
+) -> Result<(), String> {
     if paths.is_empty() {
         return Err("At least one file path is required".to_string());
     }
@@ -63,7 +66,10 @@ pub(crate) fn trash_path(path: String) -> Result<(), String> {
     }
 
     trash::delete(&path).map_err(|error| {
-        format!("Could not move {} to the system trash: {error}", path.display())
+        format!(
+            "Could not move {} to the system trash: {error}",
+            path.display()
+        )
     })
 }
 
@@ -96,18 +102,17 @@ pub(crate) fn show_desktop_context_menu(
         .0
         .lock()
         .map_err(|_| "Desktop context menu state is unavailable".to_string())? = json!({
-            "kind": kind,
-            "paths": paths,
-            "directory": directory
-        });
+        "kind": kind,
+        "paths": paths,
+        "directory": directory
+    });
 
     let mut menu = MenuBuilder::new(&app);
     if kind == "background" {
-        let header =
-            MenuItemBuilder::with_id("desktop-context:header", "Рабочий стол")
-                .enabled(false)
-                .build(&app)
-                .map_err(|error| format!("Could not build desktop menu header: {error}"))?;
+        let header = MenuItemBuilder::with_id("desktop-context:header", "Рабочий стол")
+            .enabled(false)
+            .build(&app)
+            .map_err(|error| format!("Could not build desktop menu header: {error}"))?;
         menu = menu
             .item(&header)
             .separator()
@@ -128,26 +133,20 @@ pub(crate) fn show_desktop_context_menu(
     } else {
         let count = paths.len();
         let only_one = count == 1;
-        let open_with_item = MenuItemBuilder::with_id(
-            "desktop-context:open-with",
-            "Открыть с помощью…",
-        )
-        .enabled(only_one)
-        .build(&app)
-        .map_err(|error| format!("Could not build Open With menu item: {error}"))?;
-        let rename_item =
-            MenuItemBuilder::with_id("desktop-context:rename", "Переименовать")
+        let open_with_item =
+            MenuItemBuilder::with_id("desktop-context:open-with", "Открыть с помощью…")
                 .enabled(only_one)
                 .build(&app)
-                .map_err(|error| format!("Could not build Rename menu item: {error}"))?;
-        let reveal_item =
-            MenuItemBuilder::with_id(
-                "desktop-context:reveal",
-                "Показать в файловом менеджере",
-            )
+                .map_err(|error| format!("Could not build Open With menu item: {error}"))?;
+        let rename_item = MenuItemBuilder::with_id("desktop-context:rename", "Переименовать")
             .enabled(only_one)
             .build(&app)
-            .map_err(|error| format!("Could not build Reveal menu item: {error}"))?;
+            .map_err(|error| format!("Could not build Rename menu item: {error}"))?;
+        let reveal_item =
+            MenuItemBuilder::with_id("desktop-context:reveal", "Показать в файловом менеджере")
+                .enabled(only_one)
+                .build(&app)
+                .map_err(|error| format!("Could not build Reveal menu item: {error}"))?;
         let header_text = if only_one {
             "Файл".to_string()
         } else {
@@ -162,14 +161,22 @@ pub(crate) fn show_desktop_context_menu(
             .separator()
             .text(
                 "desktop-context:open",
-                if only_one { "Открыть".to_string() } else { format!("Открыть все ({count})") },
+                if only_one {
+                    "Открыть".to_string()
+                } else {
+                    format!("Открыть все ({count})")
+                },
             )
             .item(&open_with_item)
             .separator()
             .item(&rename_item)
             .text(
                 "desktop-context:copy-path",
-                if only_one { "Скопировать путь".to_string() } else { format!("Скопировать {count} путей") },
+                if only_one {
+                    "Скопировать путь".to_string()
+                } else {
+                    format!("Скопировать {count} путей")
+                },
             )
             .item(&reveal_item)
             .separator()
@@ -186,11 +193,19 @@ pub(crate) fn show_desktop_context_menu(
             .separator()
             .text(
                 "desktop-context:trash",
-                if only_one { "Удалить в корзину".to_string() } else { format!("Удалить {count} в корзину") },
+                if only_one {
+                    "Удалить в корзину".to_string()
+                } else {
+                    format!("Удалить {count} в корзину")
+                },
             )
             .text(
                 "desktop-context:delete",
-                if only_one { "Удалить безвозвратно".to_string() } else { format!("Удалить безвозвратно ({count})") },
+                if only_one {
+                    "Удалить безвозвратно".to_string()
+                } else {
+                    format!("Удалить безвозвратно ({count})")
+                },
             );
     }
     let menu = menu
@@ -286,9 +301,10 @@ fn assemble_file_icons(
     for (path, exists) in entries {
         let icon = if *exists {
             if let Some(extracted_icons) = extracted_icons {
-                extracted_icons.get(path).cloned().ok_or_else(|| {
-                    format!("Windows icon backend omitted the result for {path}")
-                })?
+                extracted_icons
+                    .get(path)
+                    .cloned()
+                    .ok_or_else(|| format!("Windows icon backend omitted the result for {path}"))?
             } else {
                 Value::Null
             }

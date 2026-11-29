@@ -1,4 +1,4 @@
-use windows::Win32::UI::Shell::{SHAppBarMessage, ABM_REMOVE};
+use windows::Win32::UI::Shell::{ABM_REMOVE, SHAppBarMessage};
 
 use super::{
     appbar_data::appbar_data, restore_work_area::restore_work_area, state::with_appbar_state,

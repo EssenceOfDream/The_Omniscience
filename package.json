@@ -11,7 +11,7 @@
     "build:project": "node node/build-project.mjs && vite build",
     "preview": "vite preview --host 127.0.0.1",
     "tauri": "node node/tauri.mjs",
-    "test:node": "node --test node/bridge.test.mjs node/getNativeAppLaunchTarget.test.mjs"
+    "test:node": "node --test node/bridge.test.mjs"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",

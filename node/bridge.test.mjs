@@ -1,13 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { EventEmitter } from 'node:events';
 import { createServer } from 'node:net';
 import { mkdtemp, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import vm from 'node:vm';
 import os from 'node:os';
 import path from 'node:path';
 import { WebSocket } from 'ws';
-import { DEFAULT_THEME_SETTINGS, handleRequest, startFileServer } from './bridge.mjs';
+import { handleRequest, startFileServer } from './bridge.mjs';
 import extractWindowsAppIcons from './extractWindowsAppIcons.mjs';
 import { zipAndSplit } from '../componentapps/omni-archiver/zip.js';
 import buildComponentApps from '../main/vite_build.js';
@@ -549,178 +548,6 @@ test('provides an isolated PTY session for the xterm component app', async () =>
   }
 });
 
-test('lists Windows Start Menu shortcuts and packaged apps for the shell menu', async () => {
-  const root = await mkdtemp(path.join(os.tmpdir(), 'omni-tauri-native-apps-'));
-  const appData = path.join(root, 'user');
-  const programData = path.join(root, 'common');
-  const userPrograms = path.join(
-    appData,
-    'Microsoft',
-    'Windows',
-    'Start Menu',
-    'Programs',
-    'Tools',
-  );
-  const commonPrograms = path.join(
-    programData,
-    'Microsoft',
-    'Windows',
-    'Start Menu',
-    'Programs',
-  );
-  try {
-    await mkdir(userPrograms, { recursive: true });
-    await mkdir(commonPrograms, { recursive: true });
-    await writeFile(path.join(userPrograms, 'Editor.lnk'), '');
-    await writeFile(path.join(userPrograms, 'Website.url'), '');
-    await writeFile(path.join(commonPrograms, 'Notes.txt'), '');
-    const calls = [];
-    const context = {
-      projectRoot: root,
-      platform: 'win32',
-      appData,
-      programData,
-      systemRoot: 'D:\\Windows',
-      async extractWindowsAppIcons(requests) {
-        return new Map(requests.map((request) => [
-          request.id,
-          {
-            dataUrl: `data:image/png;base64,${Buffer.from(path.basename(request.path)).toString('base64')}`,
-          },
-        ]));
-      },
-      async execFileAsync(executable, args, options) {
-        calls.push({ executable, args, options });
-        return {
-          stdout: JSON.stringify([
-            {
-              Name: 'Календарь',
-              AppID: 'Microsoft.WindowsCalendar_8wekyb3d8bbwe!App',
-              IconPath: 'C:\\Packages\\Calendar\\Assets\\Square44x44Logo.png',
-            },
-            { Name: 'Invalid app id', AppID: 'not-an-app-id' },
-          ]),
-        };
-      },
-    };
-
-    const apps = await handleRequest({ method: 'list-native-apps' }, context);
-    assert.deepEqual(apps
-      .map(({ name, launchType }) => ({ name, launchType }))
-      .sort((left, right) => left.name.localeCompare(right.name, 'ru')), [
-      { name: 'Календарь', launchType: 'uwp' },
-      { name: 'Editor', launchType: 'shortcut' },
-      { name: 'Website', launchType: 'shortcut' },
-    ]);
-    assert.ok(apps.some(({ id }) => id === `native:${path.join(userPrograms, 'Editor.lnk').toLowerCase()}`));
-    assert.equal(
-      apps.find(({ name }) => name === 'Editor').icon,
-      `data:image/png;base64,${Buffer.from('Editor.lnk').toString('base64')}`,
-    );
-    assert.equal(
-      apps.find(({ name }) => name === 'Календарь').icon,
-      `data:image/png;base64,${Buffer.from('Square44x44Logo.png').toString('base64')}`,
-    );
-    assert.equal(calls.length, 1);
-    assert.ok(calls[0].args.includes('-Action'));
-    assert.equal(calls[0].args.at(-1), 'List');
-
-    const nonWindowsApps = await handleRequest(
-      { method: 'list-native-apps' },
-      { projectRoot: root, platform: 'linux' },
-    );
-    assert.deepEqual(nonWindowsApps, []);
-    await assert.rejects(
-      handleRequest({
-        method: 'launch-native-app',
-        payload: { id: 'native:some-shortcut' },
-      }, { projectRoot: root, platform: 'linux' }),
-      /only supported on Windows/,
-    );
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
-
-test('launches listed Windows shortcuts and resolves packaged app IDs', async () => {
-  const root = await mkdtemp(path.join(os.tmpdir(), 'omni-tauri-native-launch-'));
-  const appData = path.join(root, 'user');
-  const programs = path.join(
-    appData,
-    'Microsoft',
-    'Windows',
-    'Start Menu',
-    'Programs',
-  );
-  const appUserModelId = 'Microsoft.WindowsCalculator_8wekyb3d8bbwe!App';
-  const processCalls = [];
-  const child = new EventEmitter();
-  child.unref = () => processCalls.push('unref');
-  const context = {
-    projectRoot: root,
-    platform: 'win32',
-    appData,
-    programData: path.join(root, 'common'),
-    systemRoot: 'D:\\Windows',
-    async extractWindowsAppIcons() {
-      return new Map();
-    },
-    spawn(executable, args, options) {
-      processCalls.push({ executable, args, options });
-      process.nextTick(() => child.emit('spawn'));
-      return child;
-    },
-    async execFileAsync(executable, args) {
-      processCalls.push({ executable, args });
-      return {
-        stdout: args.at(-1) === 'List'
-          ? JSON.stringify([{ Name: 'Calculator', AppID: appUserModelId }])
-          : '{"processId":42}',
-      };
-    },
-  };
-  try {
-    await mkdir(programs, { recursive: true });
-    await writeFile(path.join(programs, 'Editor.lnk'), '');
-    const apps = await handleRequest({ method: 'list-native-apps' }, context);
-
-    assert.deepEqual(await handleRequest({
-      method: 'launch-native-app',
-      payload: { id: apps.find(({ launchType }) => launchType === 'shortcut').id },
-    }, context), { opened: true });
-    assert.deepEqual(processCalls.slice(-2), [
-      {
-        executable: path.join('D:\\Windows', 'explorer.exe'),
-        args: [path.join(programs, 'Editor.lnk')],
-        options: { detached: true, stdio: 'ignore', windowsHide: false },
-      },
-      'unref',
-    ]);
-
-    const packagedAppId = apps.find(({ launchType }) => launchType === 'uwp').id;
-    assert.equal(await handleRequest({
-      method: 'get-native-app-launch-target',
-      payload: { id: packagedAppId },
-    }, context), appUserModelId);
-    await assert.rejects(handleRequest({
-      method: 'launch-native-app',
-      payload: { id: packagedAppId },
-    }, context), /must be activated by the Rust host/);
-    assert.equal(processCalls.some((call) => (
-      typeof call === 'object' && call.args?.at(-1) === 'Launch'
-    )), false);
-    await assert.rejects(
-      handleRequest({
-        method: 'launch-native-app',
-        payload: { id: 'native:C:\\unknown\\unsafe.exe' },
-      }, context),
-      /no longer available/,
-    );
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
-
 test('browser webapp redirects to Google', async () => {
   const redirectPage = await readFile(
     new URL('../webapps/browser/index.html', import.meta.url),
@@ -807,7 +634,6 @@ test('serves local app pages without bypassing the extension content-script runt
   const context = {
     projectRoot: root,
     fileServerUrl: null,
-    themeSettings: { ...DEFAULT_THEME_SETTINGS },
   };
   try {
     await mkdir(path.join(dist, 'webapps', 'music'), { recursive: true });
@@ -889,6 +715,15 @@ test('returns an explicit error for unknown sidecar methods', async () => {
     handleRequest({ method: 'delete-everything' }, 'C:\\Omniscience'),
     /Unknown Node\.js sidecar method/,
   );
+});
+
+test('leaves native app discovery and launch to the Rust host', async () => {
+  for (const method of ['list-native-apps', 'launch-native-app']) {
+    await assert.rejects(
+      handleRequest({ method, payload: { id: 'native:example' } }, 'C:\\Omniscience'),
+      /Unknown Node\.js sidecar method/,
+    );
+  }
 });
 
 test('formats only windows hidden from the Windows taskbar', async () => {

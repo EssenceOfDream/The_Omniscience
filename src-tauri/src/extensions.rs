@@ -155,10 +155,7 @@ pub(crate) fn build_extension_initialization_script(extensions: &Value) -> Resul
                     }
                 }
             }
-            sections.push(format!(
-                "\"{section_name}\":[{}]",
-                functions.join(",")
-            ));
+            sections.push(format!("\"{section_name}\":[{}]", functions.join(",")));
         }
         executors.push(format!("{{{}}}", sections.join(",")));
     }
@@ -343,7 +340,12 @@ mod tests {
 
     #[test]
     fn extension_storage_is_limited_to_http_webapp_and_popup_windows() {
-        for label in ["program-1", "program-25", "program-popup-1", "program-popup-25"] {
+        for label in [
+            "program-1",
+            "program-25",
+            "program-popup-1",
+            "program-popup-25",
+        ] {
             for url in ["https://example.com/", "http://127.0.0.1:53808/"] {
                 assert!(
                     is_webapp_storage_window(label, &url.parse().unwrap()),

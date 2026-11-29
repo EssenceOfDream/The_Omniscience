@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::sync::{Mutex};
+use std::sync::Mutex;
 
 use serde_json::Value;
 use tauri::utils::config::WindowEffectsConfig;

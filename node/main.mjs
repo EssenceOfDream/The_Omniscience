@@ -1,7 +1,6 @@
 import path from 'node:path';
 import readline from 'node:readline';
 import { pathToFileURL } from 'node:url';
-import DEFAULT_THEME_SETTINGS from './DEFAULT_THEME_SETTINGS.mjs';
 import { startWindowsAppIconHost } from './windows-app-icon-host.mjs';
 import startFileServer from './startFileServer.mjs';
 import handleRequest from './handleRequest.mjs';
@@ -13,7 +12,6 @@ export default async function () {
   const context = {
     projectRoot,
     fileServerUrl: null,
-    themeSettings: { ...DEFAULT_THEME_SETTINGS },
     platform: process.platform,
   };
   const { server, baseUrl } = await startFileServer(

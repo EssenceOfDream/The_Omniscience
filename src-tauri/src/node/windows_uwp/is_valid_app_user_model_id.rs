@@ -1,4 +1,4 @@
-pub(super) fn is_valid_app_user_model_id(value: &str) -> bool {
+pub(in crate::node) fn is_valid_app_user_model_id(value: &str) -> bool {
     let Some((package, application)) = value.split_once('!') else {
         return false;
     };

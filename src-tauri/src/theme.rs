@@ -1,10 +1,7 @@
 use serde_json::{Value, json};
 use tauri::{AppHandle, Manager, State};
 
-use crate::{
-    extensions::EXTENSION_INIT_SCRIPT,
-    state::ThemeSettingsState,
-};
+use crate::{extensions::EXTENSION_INIT_SCRIPT, state::ThemeSettingsState};
 
 pub(crate) fn default_theme_settings() -> Value {
     json!({

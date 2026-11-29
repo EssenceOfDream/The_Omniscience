@@ -23,6 +23,8 @@ mod reveal_file_path;
 mod windows_everything;
 #[cfg(target_os = "windows")]
 mod windows_file_clipboard;
+#[cfg(target_os = "windows")]
+mod windows_native_apps;
 mod windows_settings;
 mod windows_uwp;
 #[cfg(target_os = "windows")]
@@ -36,6 +38,8 @@ pub(crate) struct NodeRuntime {
     input: Option<ChildStdin>,
     output: BufReader<ChildStdout>,
     request_id: u64,
+    #[cfg(target_os = "windows")]
+    native_apps: Option<Value>,
 }
 
 impl Drop for NodeRuntime {
@@ -225,6 +229,8 @@ pub(crate) fn start_node_bridge(app: &AppHandle) -> Result<NodeRuntime, String> 
         input: Some(input),
         output: BufReader::new(output),
         request_id: 0,
+        #[cfg(target_os = "windows")]
+        native_apps: None,
     })
 }
 
@@ -338,6 +344,31 @@ pub(crate) async fn node_request(
     if method == "list-native-windows" || method == "list-hidden-windows" {
         return Err("The hidden-windows panel is only supported on Windows".to_string());
     }
+    if method == "list-native-apps" {
+        #[cfg(target_os = "windows")]
+        {
+            return windows_native_apps::list_native_apps(Arc::clone(&state.0)).await;
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            return Ok(json!([]));
+        }
+    }
+    if method == "launch-native-app" {
+        #[cfg(target_os = "windows")]
+        {
+            let id = payload
+                .get("id")
+                .and_then(Value::as_str)
+                .ok_or_else(|| "A Windows app id is required".to_string())?;
+            return windows_native_apps::launch_native_app(Arc::clone(&state.0), id.to_string())
+                .await;
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            return Err("Launching Windows apps is only supported on Windows".to_string());
+        }
+    }
     #[cfg(target_os = "windows")]
     if let Some(result) =
         windows_file_clipboard::dispatch(&method, &payload, Arc::clone(&state.0)).await?
@@ -346,24 +377,6 @@ pub(crate) async fn node_request(
     }
     if let Some(result) = filesystem::dispatch(&method, &payload)? {
         return Ok(result);
-    }
-    #[cfg(target_os = "windows")]
-    if method == "launch-native-app" {
-        if let Some(id) = payload.get("id").and_then(Value::as_str) {
-            if id.starts_with("native:uwp:") {
-                let launch_target = call_node(
-                    Arc::clone(&state.0),
-                    "get-native-app-launch-target".to_string(),
-                    json!({ "id": id }),
-                )
-                .await?
-                .as_str()
-                .map(str::to_string)
-                .ok_or_else(|| "The packaged application ID is unavailable".to_string())?;
-                windows_uwp::activate_app_user_model_id(launch_target).await?;
-                return Ok(json!({ "opened": true }));
-            }
-        }
     }
     if method == "paste-files-with-clipboard"
         || method == "validate-paste-destination"

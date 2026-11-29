@@ -1,8 +1,8 @@
 use windows::Win32::{
     Foundation::{HWND, RECT},
     UI::{
-        Shell::{SHAppBarMessage, ABM_NEW, ABM_QUERYPOS, ABM_SETPOS},
-        WindowsAndMessaging::{GetWindowRect, SetWindowPos, SWP_NOACTIVATE},
+        Shell::{ABM_NEW, ABM_QUERYPOS, ABM_SETPOS, SHAppBarMessage},
+        WindowsAndMessaging::{GetWindowRect, SWP_NOACTIVATE, SetWindowPos},
     },
 };
 

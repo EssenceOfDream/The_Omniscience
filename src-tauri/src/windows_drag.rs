@@ -7,24 +7,24 @@ use std::{
 
 use windows::Win32::{
     Foundation::{
-        GlobalFree, DRAGDROP_S_CANCEL, DRAGDROP_S_DROP, DRAGDROP_S_USEDEFAULTCURSORS,
-        DV_E_FORMATETC, E_NOTIMPL, HGLOBAL, OLE_E_ADVISENOTSUPPORTED, S_OK,
+        DRAGDROP_S_CANCEL, DRAGDROP_S_DROP, DRAGDROP_S_USEDEFAULTCURSORS, DV_E_FORMATETC,
+        E_NOTIMPL, GlobalFree, HGLOBAL, OLE_E_ADVISENOTSUPPORTED, S_OK,
     },
     System::{
         Com::{
-            IAdviseSink, IDataObject, IDataObject_Impl, IEnumFORMATETC, IEnumSTATDATA, DATADIR_GET,
-            DVASPECT_CONTENT, FORMATETC, STGMEDIUM, STGMEDIUM_0, TYMED_HGLOBAL,
+            DATADIR_GET, DVASPECT_CONTENT, FORMATETC, IAdviseSink, IDataObject, IDataObject_Impl,
+            IEnumFORMATETC, IEnumSTATDATA, STGMEDIUM, STGMEDIUM_0, TYMED_HGLOBAL,
         },
-        Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GHND},
+        Memory::{GHND, GlobalAlloc, GlobalLock, GlobalUnlock},
         Ole::{
-            DoDragDrop, IDropSource, IDropSource_Impl, OleInitialize, OleUninitialize, CF_HDROP,
-            DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_MOVE, DROPEFFECT_NONE,
+            CF_HDROP, DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_MOVE, DROPEFFECT_NONE, DoDragDrop,
+            IDropSource, IDropSource_Impl, OleInitialize, OleUninitialize,
         },
         SystemServices::{MK_LBUTTON, MODIFIERKEYS_FLAGS},
     },
-    UI::Shell::{SHCreateDataObject, SHCreateStdEnumFmtEtc, DROPFILES},
+    UI::Shell::{DROPFILES, SHCreateDataObject, SHCreateStdEnumFmtEtc},
 };
-use windows_core::{implement, Error, Ref, Result, BOOL, HRESULT};
+use windows_core::{BOOL, Error, HRESULT, Ref, Result, implement};
 
 pub fn start(paths: Vec<PathBuf>) -> std::result::Result<(), String> {
     unsafe { OleInitialize(None) }.map_err(|error| error.to_string())?;

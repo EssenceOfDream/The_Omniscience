@@ -1,6 +1,6 @@
 use windows::Win32::{
     Foundation::RECT,
-    UI::WindowsAndMessaging::{SystemParametersInfoW, SPIF_SENDCHANGE, SPI_SETWORKAREA},
+    UI::WindowsAndMessaging::{SPI_SETWORKAREA, SPIF_SENDCHANGE, SystemParametersInfoW},
 };
 
 use super::appbar_state::AppBarState;

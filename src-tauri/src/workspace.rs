@@ -8,12 +8,12 @@ use std::{
     time::Duration,
 };
 
-use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
+use tauri::{
+    AppHandle, Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
+};
 
 use crate::{
-    state::{
-        ControlsCrossMode, WindowBounds, WorkspaceGeometry, window_backdrop_effects,
-    },
+    state::{ControlsCrossMode, WindowBounds, WorkspaceGeometry, window_backdrop_effects},
     theme::{current_theme_settings, window_chrome_initialization_script},
 };
 
@@ -47,7 +47,11 @@ pub(crate) fn calculate_workspace_geometry(
     taskbar_height: f64,
 ) -> WorkspaceGeometry {
     let is_windows = cfg!(target_os = "windows");
-    let panel_height = if is_windows { 28.0 } else { WINDOW_CONTROLS_HEIGHT };
+    let panel_height = if is_windows {
+        28.0
+    } else {
+        WINDOW_CONTROLS_HEIGHT
+    };
     let controls_width = WINDOW_CONTROLS_WIDTH.min(screen.width);
     let panel = if is_windows {
         WindowBounds {
@@ -503,10 +507,8 @@ pub(crate) fn configure_workspace_windows(
         .map_err(|error| format!("Could not apply Omni Theme to the desktop: {error}"))?;
 
     #[cfg(target_os = "windows")]
-    let taskbar_height = workspace_taskbar_height(
-        crate::windows::primary_taskbar_height(),
-        scale_factor,
-    );
+    let taskbar_height =
+        workspace_taskbar_height(crate::windows::primary_taskbar_height(), scale_factor);
     #[cfg(not(target_os = "windows"))]
     let taskbar_height = 0.0;
 
@@ -602,7 +604,9 @@ pub(crate) fn workspace_taskbar_height(
             f64::from(height) / scale_factor
         }
         Ok(_) => {
-            eprintln!("[workspace] invalid or unavailable taskbar bounds; using zero taskbar offset");
+            eprintln!(
+                "[workspace] invalid or unavailable taskbar bounds; using zero taskbar offset"
+            );
             0.0
         }
         Err(error) => {
@@ -643,10 +647,7 @@ mod workspace_tests {
 
     #[test]
     fn taskbar_bounds_failures_do_not_prevent_workspace_startup() {
-        assert_eq!(
-            workspace_taskbar_height(Ok(Some(40)), 2.0),
-            20.0
-        );
+        assert_eq!(workspace_taskbar_height(Ok(Some(40)), 2.0), 20.0);
         assert_eq!(
             workspace_taskbar_height(Err("native request timed out".to_string()), 2.0),
             0.0
