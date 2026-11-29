@@ -18,9 +18,10 @@ use crate::{
 use super::{
     super::{
         build_decoration_window, build_root_window, build_underlay_window, close_decoration,
-        close_underlay, configure_overlay_builder, popup_window_handler, root_label,
-        sync_decoration_bounds, sync_underlay_bounds,
+        close_underlay, configure_overlay_builder, root_label, sync_decoration_bounds,
+        sync_underlay_bounds,
     },
+    popup_window_handler,
     program_window_id::PROGRAM_WINDOW_ID,
 };
 
