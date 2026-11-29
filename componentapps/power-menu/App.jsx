@@ -72,7 +72,7 @@ export default function PowerMenu() {
         inset: 0,
         width: '100vw',
         height: '100vh',
-        bgcolor: 'rgba(8,10,20,0.2)',
+        bgcolor: 'transparent',
       }}
     >
       <Paper

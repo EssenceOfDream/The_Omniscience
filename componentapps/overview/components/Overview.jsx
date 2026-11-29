@@ -57,7 +57,7 @@ export default function Overview({
           flexShrink: 0,
         }}
       >
-        <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+        <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', bgcolor: 'transparent' }}>
           <Tabs
             value={selectedTab?.id || false}
             onChange={(_event, tabId) => setSelectedTabId(tabId)}
@@ -79,7 +79,7 @@ export default function Overview({
         </Box>
       </Paper>
 
-      <Box sx={{ flex: 1, minHeight: 0, position: 'relative' }}>
+      <Box sx={{ flex: 1, minHeight: 0, position: 'relative', bgcolor: 'transparent' }}>
         {error ? (
           <Typography role="alert" sx={{ p: 3, color: '#f88', textAlign: 'center' }}>
             {error}

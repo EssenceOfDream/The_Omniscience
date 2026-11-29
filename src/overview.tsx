@@ -74,7 +74,7 @@ function OverviewPage() {
         sx={{
           position: 'fixed',
           inset: 0,
-          bgcolor: 'rgba(0,0,0,0.75)',
+          bgcolor: 'transparent',
           backdropFilter: 'blur(16px)',
           overflow: 'hidden',
           display: 'flex',
@@ -91,7 +91,7 @@ function OverviewPage() {
             flexShrink: 0,
           }}
         >
-          <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+          <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', bgcolor: 'transparent', }}>
             <Tabs
               value={activeTab}
               onChange={(_, value) => setTab(value)}
@@ -116,7 +116,7 @@ function OverviewPage() {
             </IconButton>
           </Box>
         </Paper>
-        <Box sx={{ flex: 1, minHeight: 0, position: 'relative' }}>
+        <Box sx={{ flex: 1, minHeight: 0, position: 'relative', bgcolor: 'transparent', }}>
           {activeTab === 'apps-list' && <AppsListApp desktopId="" />}
           {activeTab === 'open-windows' && <OpenWindowsApp />}
           {activeTab === 'settings' && <SettingsApp />}

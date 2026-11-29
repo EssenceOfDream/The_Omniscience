@@ -8,7 +8,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const darkTheme = createTheme({
     palette: {
       mode: 'dark',
-      background: { default: '#1a001a', paper: '#2a002a' },
+      background: { default: 'transparent', paper: 'transparent' },
       primary: { main: '#6f42c1' },
     },
   });

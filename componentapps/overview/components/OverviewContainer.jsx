@@ -97,7 +97,7 @@ export default function OverviewContainer() {
         inset: 0,
         width: '100vw',
         height: '100vh',
-        bgcolor: 'rgba(0,0,0,0.75)',
+        bgcolor: 'transparent',
         overflow: 'hidden',
       }}
     >
