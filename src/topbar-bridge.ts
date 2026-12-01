@@ -58,6 +58,8 @@ const stateListeners = new Set<(state: TopbarState) => void>();
 let platform = '';
 let lastState: TopbarState | null = null;
 let refreshInProgress = false;
+let refreshQueued = false;
+let lastActiveWindowId: string | null = null;
 
 async function getTopbarState(): Promise<TopbarState> {
   const [health, appWindows, baseApps, nativeApps] = await Promise.all([
@@ -113,14 +115,21 @@ async function getTopbarState(): Promise<TopbarState> {
     icon: item.icon,
   }));
 
+  const managedWindows = [...windows, ...nativeWindows];
+  const focusedWindow =
+    managedWindows.find((item) => item.focused && !item.minimized) ?? null;
+  if (focusedWindow) lastActiveWindowId = focusedWindow.id;
+  const rememberedWindow =
+    managedWindows.find(
+      (item) => item.id === lastActiveWindowId && !item.minimized,
+    ) ?? null;
+  if (!rememberedWindow) lastActiveWindowId = null;
+
   return {
     windows,
     nativeWindows,
     hiddenWindows,
-    activeWindow: [...windows, ...nativeWindows].find((item) => item.focused)
-      || windows.find((item) => !item.minimized)
-      || nativeWindows.find((item) => !item.minimized)
-      || null,
+    activeWindow: focusedWindow ?? rememberedWindow,
     apps: [
       ...baseApps.map((item) => ({
         id: item.id,
@@ -155,7 +164,10 @@ async function getTopbarState(): Promise<TopbarState> {
 }
 
 async function publishState() {
-  if (refreshInProgress) return;
+  if (refreshInProgress) {
+    refreshQueued = true;
+    return;
+  }
   refreshInProgress = true;
   try {
     lastState = await getTopbarState();
@@ -164,6 +176,10 @@ async function publishState() {
     console.error('[tauri-topbar] could not refresh shell state:', error);
   } finally {
     refreshInProgress = false;
+    if (refreshQueued) {
+      refreshQueued = false;
+      void publishState();
+    }
   }
 }
 

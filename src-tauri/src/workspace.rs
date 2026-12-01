@@ -567,6 +567,9 @@ pub(crate) fn configure_workspace_windows(
     .build()
     .map_err(|error| format!("Could not create the window controls: {error}"))?;
 
+    #[cfg(target_os = "windows")]
+    crate::windows::set_window_no_activate(&controls, "window controls")?;
+
     let app_handle = app.handle().clone();
     let close_started = Arc::new(AtomicBool::new(false));
     close_workspace_on_window_close(&desktop, app_handle.clone(), &panel, close_started.clone());

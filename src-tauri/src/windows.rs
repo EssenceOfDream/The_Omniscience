@@ -309,7 +309,7 @@ fn decoration_label(main: &str) -> String {
 }
 
 #[cfg(target_os = "windows")]
-fn set_window_no_activate(window: &WebviewWindow, label: &str) -> Result<(), String> {
+pub(crate) fn set_window_no_activate(window: &WebviewWindow, label: &str) -> Result<(), String> {
     let hwnd = window
         .hwnd()
         .map_err(|error| format!("Could not read the {label} handle: {error}"))?;

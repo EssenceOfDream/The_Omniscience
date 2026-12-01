@@ -48,6 +48,7 @@ export default function DecorationPanel() {
   const [icon, setIcon] = useState(fallbackIcon);
   const [maximized, setMaximized] = useState(false);
   const [initialStateLoaded, setInitialStateLoaded] = useState(false);
+  const [nativeWindowShown, setNativeWindowShown] = useState(false);
   const iconRef = useRef<HTMLImageElement>(null);
   const readyRef = useRef(false);
 
@@ -102,6 +103,7 @@ export default function DecorationPanel() {
       try {
         await invoke('decoration_ready', { mainLabel });
         readyRef.current = true;
+        setNativeWindowShown(true);
       } catch (error) {
         console.error('[decoration] could not show titlebar', error);
         retryTimer = window.setTimeout(() => void showWhenReady(), 500);
@@ -215,6 +217,7 @@ export default function DecorationPanel() {
           position: 'fixed',
           inset: 0,
           height: PANEL_HEIGHT,
+          visibility: nativeWindowShown ? 'visible' : 'hidden',
           display: 'flex',
           alignItems: 'center',
           gap: '4px',
