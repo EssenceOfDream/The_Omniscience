@@ -10,9 +10,10 @@ use tauri::{
 use base64::Engine as _;
 #[cfg(target_os = "windows")]
 use windows::Win32::{
-    Foundation::{LPARAM, WPARAM},
+    Foundation::{ERROR_SUCCESS, GetLastError, LPARAM, SetLastError, WPARAM},
     UI::WindowsAndMessaging::{
-        CreateIcon, DestroyIcon, HICON, ICON_BIG, ICON_SMALL, SendMessageW, WM_SETICON,
+        CreateIcon, DestroyIcon, GWL_EXSTYLE, GetWindowLongPtrW, HICON, ICON_BIG, ICON_SMALL,
+        SendMessageW, SetWindowLongPtrW, WM_SETICON, WS_EX_NOACTIVATE,
     },
 };
 
@@ -307,6 +308,37 @@ fn decoration_label(main: &str) -> String {
     format!("decoration-{main}")
 }
 
+#[cfg(target_os = "windows")]
+fn set_window_no_activate(window: &WebviewWindow, label: &str) -> Result<(), String> {
+    let hwnd = window
+        .hwnd()
+        .map_err(|error| format!("Could not read the {label} handle: {error}"))?;
+
+    unsafe { SetLastError(ERROR_SUCCESS) };
+    let style = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) };
+    if style == 0 {
+        let error = unsafe { GetLastError() };
+        if error != ERROR_SUCCESS {
+            return Err(format!(
+                "Could not read the {label} window style: {error:?}"
+            ));
+        }
+    }
+
+    unsafe { SetLastError(ERROR_SUCCESS) };
+    let previous_style =
+        unsafe { SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style | WS_EX_NOACTIVATE.0 as isize) };
+    if previous_style == 0 {
+        let error = unsafe { GetLastError() };
+        if error != ERROR_SUCCESS {
+            return Err(format!(
+                "Could not prevent {label} from activating: {error:?}"
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn build_decoration_window(app: &AppHandle, main_label: &str) -> Result<WebviewWindow, String> {
     let main = app
         .get_webview_window(main_label)
@@ -344,7 +376,7 @@ fn build_decoration_window(app: &AppHandle, main_label: &str) -> Result<WebviewW
 
     let decoration = WebviewWindowBuilder::new(
         app,
-        label,
+        label.clone(),
         WebviewUrl::App(PathBuf::from("decoration.html")),
     )
     .title(&title)
@@ -365,18 +397,8 @@ fn build_decoration_window(app: &AppHandle, main_label: &str) -> Result<WebviewW
     .build()
     .map_err(|e| format!("Could not create decoration for {main_label}: {e}"))?;
 
-    // Клик по ручке не должен красть фокус у главного окна.
-    {
-        let app = app.clone();
-        let main_label = main_label.to_string();
-        decoration.on_window_event(move |event| {
-            if let WindowEvent::Focused(true) = event {
-                if let Some(main_win) = app.get_webview_window(&main_label) {
-                    let _ = main_win.set_focus();
-                }
-            }
-        });
-    }
+    #[cfg(target_os = "windows")]
+    set_window_no_activate(&decoration, &label)?;
 
     Ok(decoration)
 }

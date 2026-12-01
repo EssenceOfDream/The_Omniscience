@@ -93,7 +93,9 @@ export default function DecorationPanel() {
         }
       }
       await new Promise<void>((resolve) => {
-        window.requestAnimationFrame(() => resolve());
+        window.requestAnimationFrame(() => {
+          window.requestAnimationFrame(() => resolve());
+        });
       });
       if (!active) return;
 
