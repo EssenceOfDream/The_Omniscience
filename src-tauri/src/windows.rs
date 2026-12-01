@@ -238,7 +238,7 @@ fn get_program_window(app: &AppHandle, label: &str) -> Result<WebviewWindow, Str
 // Decoration system
 // ============================================================
 
-const DECORATION_HEIGHT: f64 = 24.0;
+const DECORATION_HEIGHT: f64 = 32.0;
 const DECORATION_TOP_OFFSET: f64 = DECORATION_HEIGHT - 1.0;
 const DECORATION_Y_OFFSET: f64 = -DECORATION_TOP_OFFSET;
 
@@ -600,6 +600,41 @@ pub(crate) fn decoration_close(app: AppHandle, main_label: String) -> Result<(),
     manage_program_window(app, main_label, "close".to_string())
 }
 
+fn eval_in_program_window(app: &AppHandle, main_label: &str, script: &str) -> Result<(), String> {
+    get_program_window(app, main_label)?
+        .eval(script)
+        .map_err(|error| format!("Could not execute decoration navigation in {main_label}: {error}"))
+}
+
+#[tauri::command]
+pub(crate) fn decoration_go_back(app: AppHandle, main_label: String) -> Result<(), String> {
+    eval_in_program_window(&app, &main_label, "window.history.back();")
+}
+
+#[tauri::command]
+pub(crate) fn decoration_go_forward(app: AppHandle, main_label: String) -> Result<(), String> {
+    eval_in_program_window(&app, &main_label, "window.history.forward();")
+}
+
+#[tauri::command]
+pub(crate) fn decoration_reload(app: AppHandle, main_label: String) -> Result<(), String> {
+    eval_in_program_window(&app, &main_label, "window.location.reload();")
+}
+
+#[tauri::command]
+pub(crate) fn decoration_navigate(app: AppHandle, main_label: String, target: String) -> Result<(), String> {
+    let trimmed = target.trim();
+    if trimmed.is_empty() {
+        return Ok(());
+    }
+
+    let script = format!(
+        "(() => {{ const target = {}; let url = target.trim(); if (!/^https?:\\/\\//i.test(url)) {{ url = (url.includes('.') && !/\\s/.test(url)) ? `https://${{url}}` : `https://www.google.com/search?q=${{encodeURIComponent(url)}}`; }} window.location.assign(url); }})();",
+        serde_json::to_string(trimmed).map_err(|error| error.to_string())?
+    );
+    eval_in_program_window(&app, &main_label, &script)
+}
+
 #[tauri::command]
 pub(crate) fn decoration_start_move(app: AppHandle, main_label: String) -> Result<Value, String> {
     prepare_program_window_drag(app, main_label, "move".to_string(), None)
@@ -627,9 +662,13 @@ pub(crate) fn decoration_state(app: AppHandle, main_label: String) -> Result<Val
         .map_err(|_| "Program window icon state is unavailable".to_string())?
         .get(&main_label)
         .cloned();
+    let url = window.url().map_err(|error| {
+        format!("Could not read the URL for program window {main_label}: {error}")
+    })?;
     Ok(json!({
         "title": window.title().map_err(|e| e.to_string())?,
         "icon": icon,
+        "url": url.as_str(),
         "maximized": state_window.is_maximized().map_err(|e| e.to_string())?,
         "minimized": state_window.is_minimized().map_err(|e| e.to_string())?,
         "focused": window.is_focused().map_err(|e| e.to_string())?,

@@ -6,6 +6,10 @@ import MinimizeIcon from '@mui/icons-material/Minimize';
 import CropSquareIcon from '@mui/icons-material/CropSquare';
 import FilterNoneIcon from '@mui/icons-material/FilterNone';
 import CloseIcon from '@mui/icons-material/Close';
+import ArrowBackIcon from '@mui/icons-material/ArrowBack';
+import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
+import RefreshIcon from '@mui/icons-material/Refresh';
+import DragIndicatorIcon from '@mui/icons-material/DragIndicator';
 
 declare global {
   interface Window {
@@ -17,7 +21,8 @@ declare global {
   }
 }
 
-const PANEL_HEIGHT = 24;
+const PANEL_HEIGHT = 32;
+const CONTROL_SIZE = 28;
 
 const theme = createTheme({
   palette: { mode: 'dark' },
@@ -29,6 +34,7 @@ const theme = createTheme({
 type WindowState = {
   title: string;
   icon: string | null;
+  url: string;
   maximized: boolean;
   minimized: boolean;
   focused: boolean;
@@ -49,7 +55,9 @@ export default function DecorationPanel() {
   const [maximized, setMaximized] = useState(false);
   const [initialStateLoaded, setInitialStateLoaded] = useState(false);
   const [nativeWindowShown, setNativeWindowShown] = useState(false);
+  const [address, setAddress] = useState('');
   const iconRef = useRef<HTMLImageElement>(null);
+  const addressInputRef = useRef<HTMLInputElement>(null);
   const readyRef = useRef(false);
 
   // ---------- опрос состояния ----------
@@ -64,6 +72,9 @@ export default function DecorationPanel() {
         // setState байлит на равных примитивах — лишних ререндеров не будет
         setTitle(s.title);
         setIcon(s.icon ?? fallbackIcon);
+        if (document.activeElement !== addressInputRef.current) {
+          setAddress(s.url);
+        }
         setMaximized(!!s.maximized);
         setInitialStateLoaded(true);
       } catch {
@@ -206,6 +217,15 @@ export default function DecorationPanel() {
   const minimize = () => void invoke('decoration_minimize', { mainLabel });
   const toggleMax = () => void invoke('decoration_toggle_maximize', { mainLabel });
   const close = () => void invoke('decoration_close', { mainLabel });
+  const goBack = () => void invoke('decoration_go_back', { mainLabel });
+  const goForward = () => void invoke('decoration_go_forward', { mainLabel });
+  const reload = () => void invoke('decoration_reload', { mainLabel });
+  const navigate = (e: React.FormEvent) => {
+    e.preventDefault();
+    void invoke('decoration_navigate', { mainLabel, target: address })
+      .then(() => addressInputRef.current?.blur())
+      .catch((error) => console.error('[decoration] navigation failed:', error));
+  };
 
   return (
     <ThemeProvider theme={theme}>
@@ -219,12 +239,12 @@ export default function DecorationPanel() {
           display: 'flex',
           alignItems: 'center',
           gap: '4px',
-          pl: '6px',
-          pr: '2px',
+          pl: `${PANEL_HEIGHT + 6}px`,
+          pr: `${PANEL_HEIGHT + 2}px`,
           bgcolor: 'rgba(0,0,0,0)',
           color: '#ffffff',
           fontFamily: 'system-ui, -apple-system, "Segoe UI", sans-serif',
-          fontSize: 11,
+          fontSize: 12,
           userSelect: 'none',
           cursor: 'default',
           overflow: 'hidden',
@@ -236,8 +256,8 @@ export default function DecorationPanel() {
           src={icon ?? undefined}
           alt=""
           sx={{
-            width: icon ? 14 : 0,
-            height: icon ? 14 : 0,
+            width: icon ? 16 : 0,
+            height: icon ? 16 : 0,
             objectFit: 'contain',
             flexShrink: 0,
             pointerEvents: 'none',
@@ -247,8 +267,9 @@ export default function DecorationPanel() {
         <Typography
           noWrap
           sx={{
-            flex: 1,
-            fontSize: 11,
+            flex: 0,
+            maxWidth: '180px',
+            fontSize: 12,
             lineHeight: `${PANEL_HEIGHT}px`,
             color: 'inherit',
             pointerEvents: 'none',
@@ -261,9 +282,56 @@ export default function DecorationPanel() {
 
         <Box
           data-no-drag
+          component="form"
+          onSubmit={navigate}
+          sx={{
+            flex: 1,
+            minWidth: 80,
+            display: 'flex',
+            alignItems: 'center',
+            gap: '2px',
+            height: 28,
+          }}
+        >
+          <ControlButton title="Назад" onClick={goBack}>
+            <ArrowBackIcon sx={{ fontSize: 15 }} />
+          </ControlButton>
+          <ControlButton title="Вперед" onClick={goForward}>
+            <ArrowForwardIcon sx={{ fontSize: 15 }} />
+          </ControlButton>
+          <ControlButton title="Обновить" onClick={reload}>
+            <RefreshIcon sx={{ fontSize: 15 }} />
+          </ControlButton>
+          <Box
+            component="input"
+            ref={addressInputRef}
+            value={address}
+            onChange={(e: React.ChangeEvent<HTMLInputElement>) => setAddress(e.target.value)}
+            placeholder="Поиск или адрес"
+            aria-label="Поиск или адрес"
+            sx={{
+              width: '100%',
+              minWidth: 40,
+              height: 24,
+              border: 0,
+              outline: 0,
+              borderRadius: '4px',
+              px: '8px',
+              boxSizing: 'border-box',
+              bgcolor: 'rgba(255,255,255,0.10)',
+              color: '#fff',
+              fontSize: 12,
+              fontFamily: 'inherit',
+              '&::placeholder': { color: 'rgba(255,255,255,0.55)' },
+            }}
+          />
+        </Box>
+
+        <Box
+          data-no-drag
           sx={{
             display: 'flex',
-            gap: '1px',
+            gap: '2px',
             alignItems: 'center',
             flexShrink: 0,
             position: 'relative',
@@ -271,21 +339,59 @@ export default function DecorationPanel() {
           }}
         >
           <ControlButton title="Свернуть" onClick={minimize}>
-            <MinimizeIcon sx={{ fontSize: 12 }} />
+            <MinimizeIcon sx={{ fontSize: 15 }} />
           </ControlButton>
           <ControlButton
             title={maximized ? 'Восстановить' : 'Развернуть'}
             onClick={toggleMax}
           >
             {maximized ? (
-              <FilterNoneIcon sx={{ fontSize: 11 }} />
+              <FilterNoneIcon sx={{ fontSize: 14 }} />
             ) : (
-              <CropSquareIcon sx={{ fontSize: 11 }} />
+              <CropSquareIcon sx={{ fontSize: 14 }} />
             )}
           </ControlButton>
           <ControlButton title="Закрыть" onClick={close} danger>
-            <CloseIcon sx={{ fontSize: 13 }} />
+            <CloseIcon sx={{ fontSize: 16 }} />
           </ControlButton>
+        </Box>
+
+        <Box
+          aria-hidden="true"
+          sx={{
+            position: 'absolute',
+            top: 0,
+            left: 0,
+            width: PANEL_HEIGHT,
+            height: PANEL_HEIGHT,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: '2px',
+            cursor: 'grab',
+            zIndex: 9,
+            '&:active': { cursor: 'grabbing' },
+          }}
+        >
+          <DragIndicatorIcon sx={{ fontSize: 20, color: 'rgba(255,255,255,0.65)' }} />
+        </Box>
+        <Box
+          aria-hidden="true"
+          sx={{
+            position: 'absolute',
+            top: 0,
+            right: 0,
+            width: PANEL_HEIGHT,
+            height: PANEL_HEIGHT,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            cursor: 'grab',
+            zIndex: 9,
+            '&:active': { cursor: 'grabbing' },
+          }}
+        >
+          <DragIndicatorIcon sx={{ fontSize: 20, color: 'rgba(255,255,255,0.65)' }} />
         </Box>
 
         {/* Resize-ручки. Не рендерим при maximized. */}
@@ -299,7 +405,7 @@ export default function DecorationPanel() {
                 top: 0,
                 left: 10,
                 right: 10,
-                height: 4,
+                height: 5,
                 cursor: 'ns-resize',
                 zIndex: 10,
               }}
@@ -311,8 +417,8 @@ export default function DecorationPanel() {
                 position: 'absolute',
                 top: 0,
                 left: 0,
-                width: 8,
-                height: 8,
+                width: 10,
+                height: 10,
                 cursor: 'nwse-resize',
                 zIndex: 10,
               }}
@@ -324,8 +430,8 @@ export default function DecorationPanel() {
                 position: 'absolute',
                 top: 0,
                 right: 0,
-                width: 8,
-                height: 8,
+                width: 10,
+                height: 10,
                 cursor: 'nesw-resize',
                 zIndex: 10,
               }}
@@ -335,10 +441,10 @@ export default function DecorationPanel() {
               onPointerDown={onResizeDown('w')}
               sx={{
                 position: 'absolute',
-                top: 8,
-                bottom: 8,
+                top: 10,
+                bottom: 10,
                 left: 0,
-                width: 4,
+                width: 5,
                 cursor: 'ew-resize',
                 zIndex: 10,
               }}
@@ -348,10 +454,10 @@ export default function DecorationPanel() {
               onPointerDown={onResizeDown('e')}
               sx={{
                 position: 'absolute',
-                top: 8,
-                bottom: 8,
+                top: 10,
+                bottom: 10,
                 right: 0,
-                width: 4,
+                width: 5,
                 cursor: 'ew-resize',
                 zIndex: 10,
               }}
@@ -364,7 +470,7 @@ export default function DecorationPanel() {
                 bottom: 0,
                 left: 10,
                 right: 10,
-                height: 4,
+                height: 5,
                 cursor: 'ns-resize',
                 zIndex: 10,
               }}
@@ -376,8 +482,8 @@ export default function DecorationPanel() {
                 position: 'absolute',
                 bottom: 0,
                 left: 0,
-                width: 8,
-                height: 8,
+                width: 10,
+                height: 10,
                 cursor: 'nesw-resize',
                 zIndex: 10,
               }}
@@ -389,8 +495,8 @@ export default function DecorationPanel() {
                 position: 'absolute',
                 bottom: 0,
                 right: 0,
-                width: 8,
-                height: 8,
+                width: 10,
+                height: 10,
                 cursor: 'nwse-resize',
                 zIndex: 10,
               }}
@@ -421,11 +527,11 @@ function ControlButton({
       onClick={onClick}
       onPointerDown={(e) => e.stopPropagation()}
       sx={{
-        width: 22,
-        height: 22,
-        minWidth: 22,
-        minHeight: 22,
-        borderRadius: '4px',
+        width: CONTROL_SIZE,
+        height: CONTROL_SIZE,
+        minWidth: CONTROL_SIZE,
+        minHeight: CONTROL_SIZE,
+        borderRadius: '5px',
         p: 0,
         color: 'inherit',
         bgcolor: 'transparent',
