@@ -1,22 +1,20 @@
 pub(crate) fn taskbar_icon_initialization_script(
-    label: &str,
     fallback_icon: Option<&str>,
 ) -> Result<String, String> {
-    let label = serde_json::to_string(label)
-        .map_err(|error| format!("Could not encode taskbar window label: {error}"))?;
     let fallback_icon = serde_json::to_string(&fallback_icon)
         .map_err(|error| format!("Could not encode fallback application icon: {error}"))?;
 
     Ok(format!(
         r#"
 (() => {{
-  const label = {label};
   const fallbackIcon = {fallback_icon};
   let activeSource = null;
   let refreshTimer = 0;
   let refreshing = false;
   let refreshQueued = false;
   let queuedForce = false;
+  let pageUnloading = false;
+  let activePixels = null;
 
   const resolveUrl = (value, base) => {{
     try {{
@@ -76,6 +74,7 @@ pub(crate) fn taskbar_icon_initialization_script(
   }};
 
   const refresh = async (force = false) => {{
+    if (pageUnloading) return;
     if (refreshing) {{
       refreshQueued = true;
       queuedForce = queuedForce || force;
@@ -91,14 +90,20 @@ pub(crate) fn taskbar_icon_initialization_script(
         }} catch {{
           continue;
         }}
+        if (pageUnloading) return;
+        if (activePixels && rgba.length === activePixels.length &&
+            rgba.every((pixel, index) => pixel === activePixels[index])) {{
+          activeSource = source;
+          return;
+        }}
         try {{
           await window.__TAURI__.core.invoke("set_program_taskbar_icon", {{
-            label,
             rgba: Array.from(rgba),
             width: 32,
             height: 32,
           }});
           activeSource = source;
+          activePixels = Array.from(rgba);
           return;
         }} catch (error) {{
           console.error("[window-taskbar] could not update the window icon:", error);
@@ -133,6 +138,7 @@ pub(crate) fn taskbar_icon_initialization_script(
       attributeFilter: ["href", "rel"],
     }});
     window.addEventListener("pagehide", () => {{
+      pageUnloading = true;
       window.clearTimeout(refreshTimer);
       window.clearInterval(pollTimer);
       observer.disconnect();

@@ -64,16 +64,14 @@ pub(super) fn popup_window_handler(
         let title = url.host_str().unwrap_or("Popup").to_string();
         let app_handle = app.clone();
         #[cfg(target_os = "windows")]
-        let initialization_script = match program_taskbar::taskbar_icon_initialization_script(
-            &label,
-            fallback_icon.as_deref(),
-        ) {
-            Ok(icon_script) => format!("{initialization_script}\n{icon_script}"),
-            Err(error) => {
-                eprintln!("[popup] could not prepare the taskbar icon: {error}");
-                return NewWindowResponse::Deny;
-            }
-        };
+        let initialization_script =
+            match program_taskbar::taskbar_icon_initialization_script(fallback_icon.as_deref()) {
+                Ok(icon_script) => format!("{initialization_script}\n{icon_script}"),
+                Err(error) => {
+                    eprintln!("[popup] could not prepare the taskbar icon: {error}");
+                    return NewWindowResponse::Deny;
+                }
+            };
 
         // Root для попапа.
         let popup_root_label = root_label(&label);
@@ -136,7 +134,6 @@ pub(super) fn popup_window_handler(
                 if let Err(error) = program_taskbar::configure_program_window_taskbar(
                     &app_handle,
                     &root,
-                    &window,
                     &label,
                     fallback_icon.as_deref(),
                 ) {
@@ -189,7 +186,7 @@ pub(super) fn popup_window_handler(
                     let icons = app_handle.state::<ProgramWindowIcons>();
                     match icons.0.lock() {
                         Ok(mut icons) => {
-                            icons.insert(label.clone(), icon.clone());
+                            icons.entry(label.clone()).or_insert_with(|| icon.clone());
                         }
                         Err(error) => {
                             eprintln!("[popup] could not store the icon for {label}: {error}");

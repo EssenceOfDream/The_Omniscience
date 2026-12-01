@@ -1,0 +1,11 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "program-window-taskbar-icon",
+  "description": "Allows remote program pages to update their own taskbar icon.",
+  "local": true,
+  "remote": {
+    "urls": ["http://*", "https://*"]
+  },
+  "windows": ["program-*", "component-*"],
+  "permissions": ["program-window-taskbar-icon"]
+}

@@ -33,20 +33,22 @@ use crate::{
     },
     node::{NodeBridge, node_request, request_node, start_node_bridge},
     state::{
-        ControlsCrossMode, DesktopContextMenuState, ProgramWindowIcons, ProgramWindowRestoreBounds,
-        ProgramWindowTaskbarIcons, ThemeSettingsState, WorkspaceGeometry,
+        ControlsCrossMode, DesktopContextMenuState, ProgramWindowDecorationsReady,
+        ProgramWindowIcons, ProgramWindowRestoreBounds, ProgramWindowTaskbarIcons,
+        ThemeSettingsState, WorkspaceGeometry,
     },
     theme::{
         current_theme_settings, default_theme_settings, normalize_theme_settings, update_theme,
         window_chrome_initialization_script,
     },
     windows::{
-        close_overview, decoration_close, decoration_minimize, decoration_start_move,
-        decoration_start_resize, decoration_state, decoration_toggle_maximize,
-        get_program_window_settings, list_program_windows, manage_program_window, open_overview,
-        open_program, open_program_devtools, open_window_settings, prepare_native_window_drag,
-        prepare_program_window_drag, reload_program_window, set_program_taskbar_icon,
-        set_program_window_bounds, set_program_window_layer, toggle_overview,
+        close_overview, decoration_close, decoration_minimize, decoration_ready,
+        decoration_start_move, decoration_start_resize, decoration_state,
+        decoration_toggle_maximize, get_program_window_settings, list_program_windows,
+        manage_program_window, open_overview, open_program, open_program_devtools,
+        open_window_settings, prepare_native_window_drag, prepare_program_window_drag,
+        reload_program_window, set_program_taskbar_icon, set_program_window_bounds,
+        set_program_window_layer, toggle_overview,
     },
     workspace::{
         configure_workspace_windows, set_controls_cross_mode, start_native_workspace_window_setup,
@@ -93,6 +95,9 @@ pub fn run() {
             )));
             app.manage(ProgramWindowTaskbarIcons(std::sync::Mutex::new(
                 std::collections::HashMap::new(),
+            )));
+            app.manage(ProgramWindowDecorationsReady(std::sync::Mutex::new(
+                std::collections::HashSet::new(),
             )));
             app.manage(DesktopContextMenuState(std::sync::Mutex::new(
                 serde_json::Value::Null,
@@ -198,6 +203,7 @@ pub fn run() {
             decoration_start_move,
             decoration_start_resize,
             decoration_state,
+            decoration_ready,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");

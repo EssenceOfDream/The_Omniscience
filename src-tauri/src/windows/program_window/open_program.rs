@@ -128,7 +128,7 @@ pub(crate) async fn open_program(
         } else {
             format!(
                 "{script}\n{}",
-                program_taskbar::taskbar_icon_initialization_script(&label, icon.as_deref())?
+                program_taskbar::taskbar_icon_initialization_script(icon.as_deref())?
             )
         };
 
@@ -197,7 +197,7 @@ pub(crate) async fn open_program(
         #[cfg(target_os = "windows")]
         let initialization_script = format!(
             "{initialization_script}\n{}",
-            program_taskbar::taskbar_icon_initialization_script(&label, icon.as_deref())?
+            program_taskbar::taskbar_icon_initialization_script(icon.as_deref())?
         );
         let width = result
             .get("width")
@@ -278,7 +278,6 @@ pub(crate) async fn open_program(
         if let Err(error) = program_taskbar::configure_program_window_taskbar(
             &app,
             taskbar_window,
-            &window,
             &label,
             icon.as_deref(),
         ) {
@@ -322,7 +321,8 @@ pub(crate) async fn open_program(
             .0
             .lock()
             .map_err(|_| "Program window icon state is unavailable".to_string())?
-            .insert(label.clone(), icon);
+            .entry(label.clone())
+            .or_insert(icon);
     }
 
     // The title window is owned by the content window.

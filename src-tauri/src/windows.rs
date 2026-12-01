@@ -7,16 +7,20 @@ use tauri::{
 };
 
 #[cfg(target_os = "windows")]
+use base64::Engine as _;
+#[cfg(target_os = "windows")]
 use windows::Win32::{
     Foundation::{LPARAM, WPARAM},
-    UI::WindowsAndMessaging::{CreateIcon, DestroyIcon, HICON, ICON_BIG, SendMessageW, WM_SETICON},
+    UI::WindowsAndMessaging::{
+        CreateIcon, DestroyIcon, HICON, ICON_BIG, ICON_SMALL, SendMessageW, WM_SETICON,
+    },
 };
 
 use crate::{
     state::{
-        ManagedProgramWindow, ProgramWindowIcons, ProgramWindowRestoreBounds,
-        ProgramWindowSettings, ProgramWindowTaskbarIcons, WindowBounds, WorkspaceGeometry,
-        window_backdrop_effects,
+        ManagedProgramWindow, ProgramWindowDecorationsReady, ProgramWindowIcons,
+        ProgramWindowRestoreBounds, ProgramWindowSettings, ProgramWindowTaskbarIcons, WindowBounds,
+        WorkspaceGeometry, window_backdrop_effects,
     },
     theme::{current_theme_settings, window_chrome_initialization_script},
     workspace::set_windows_shell_layer,
@@ -374,9 +378,6 @@ fn build_decoration_window(app: &AppHandle, main_label: &str) -> Result<WebviewW
         });
     }
 
-    decoration
-        .show()
-        .map_err(|e| format!("Could not show decoration for {main_label}: {e}"))?;
     Ok(decoration)
 }
 
@@ -434,13 +435,30 @@ fn sync_decoration_bounds(app: &AppHandle, main_label: &str) -> Result<(), Strin
             .map_err(|e| e.to_string())?;
     }
 
-    if !decoration.is_visible().unwrap_or(false) {
-        let _ = decoration.show();
+    let is_ready = app
+        .state::<ProgramWindowDecorationsReady>()
+        .0
+        .lock()
+        .map_err(|_| format!("Could not read decoration readiness for {main_label}"))?
+        .contains(main_label);
+    if is_ready
+        && !decoration
+            .is_visible()
+            .map_err(|error| format!("Could not read decoration visibility: {error}"))?
+    {
+        decoration
+            .show()
+            .map_err(|error| format!("Could not show decoration for {main_label}: {error}"))?;
     }
     Ok(())
 }
 
 fn close_decoration(app: &AppHandle, main_label: &str) {
+    if let Some(ready) = app.try_state::<ProgramWindowDecorationsReady>() {
+        if let Ok(mut ready) = ready.0.lock() {
+            ready.remove(main_label);
+        }
+    }
     if let Some(w) = app.get_webview_window(&decoration_label(main_label)) {
         let _ = w.close();
     }
@@ -580,12 +598,31 @@ pub(crate) fn decoration_state(app: AppHandle, main_label: String) -> Result<Val
     let state_window = app
         .get_webview_window(&root_label(&main_label))
         .unwrap_or_else(|| window.clone());
+    let program_icons = app.state::<ProgramWindowIcons>();
+    let icon = program_icons
+        .0
+        .lock()
+        .map_err(|_| "Program window icon state is unavailable".to_string())?
+        .get(&main_label)
+        .cloned();
     Ok(json!({
         "title": window.title().map_err(|e| e.to_string())?,
+        "icon": icon,
         "maximized": state_window.is_maximized().map_err(|e| e.to_string())?,
         "minimized": state_window.is_minimized().map_err(|e| e.to_string())?,
         "focused": window.is_focused().map_err(|e| e.to_string())?,
     }))
+}
+
+#[tauri::command]
+pub(crate) fn decoration_ready(app: AppHandle, main_label: String) -> Result<(), String> {
+    get_program_window(&app, &main_label)?;
+    app.state::<ProgramWindowDecorationsReady>()
+        .0
+        .lock()
+        .map_err(|_| format!("Could not mark decoration for {main_label} ready"))?
+        .insert(main_label.clone());
+    sync_decoration_bounds(&app, &main_label)
 }
 
 #[tauri::command]
@@ -752,49 +789,97 @@ pub(crate) fn set_program_window_layer(
 #[tauri::command]
 pub(crate) fn set_program_taskbar_icon(
     app: AppHandle,
-    label: String,
+    window: WebviewWindow,
     rgba: Vec<u8>,
     width: u32,
     height: u32,
 ) -> Result<(), String> {
-    let window = get_program_window(&app, &label)?;
+    let label = window.label().to_string();
+    if !label.starts_with("program-") && !label.starts_with("component-") {
+        return Err("Only program windows can update their taskbar icon".to_string());
+    }
     if width != 32 || height != 32 || rgba.len() != 32 * 32 * 4 {
         return Err("The taskbar icon must be exactly 32 by 32 RGBA pixels".to_string());
     }
 
-    let root_lbl = root_label(&label);
-    let image = tauri::image::Image::new_owned(rgba.clone(), width, height);
-    let root = app.get_webview_window(&root_lbl);
     #[cfg(target_os = "windows")]
-    let taskbar_window = root.as_ref().unwrap_or(&window);
-    let root_result = root
-        .as_ref()
-        .map(|root| root.set_icon(image.clone()))
-        .transpose();
-    let content_result = window.set_icon(image);
-    match (root_result, content_result) {
-        (Ok(_), Ok(())) => {}
-        (Err(root_error), Ok(())) => {
-            eprintln!("[taskbar] could not set the root icon for {label}: {root_error}");
-        }
-        (Ok(_), Err(content_error)) if root.is_some() => {
-            eprintln!("[taskbar] could not set the content icon for {label}: {content_error}");
-        }
-        (Ok(_), Err(content_error)) => {
-            return Err(format!(
-                "Could not set the {label} taskbar icon: {content_error}"
-            ));
-        }
-        (Err(root_error), Err(content_error)) => {
-            return Err(format!(
-                "Could not set the {label} taskbar icon: root: {root_error}; content: {content_error}"
-            ));
+    {
+        let taskbar_window = app
+            .get_webview_window(&root_label(&label))
+            .unwrap_or(window);
+        set_native_taskbar_icon(&app, &label, &taskbar_window, &rgba)?;
+        update_program_window_icon(&app, &label, &rgba)?;
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        let root = app.get_webview_window(&root_label(&label));
+        let image = tauri::image::Image::new_owned(rgba, width, height);
+        let root_result = root
+            .as_ref()
+            .map(|root| root.set_icon(image.clone()))
+            .transpose();
+        let content_result = window.set_icon(image);
+        match (root_result, content_result) {
+            (Ok(_), Ok(())) => {}
+            (Err(root_error), Ok(())) => {
+                eprintln!("[taskbar] could not set the root icon for {label}: {root_error}");
+            }
+            (Ok(_), Err(content_error)) if root.is_some() => {
+                eprintln!("[taskbar] could not set the content icon for {label}: {content_error}");
+            }
+            (Ok(_), Err(content_error)) => {
+                return Err(format!(
+                    "Could not set the {label} taskbar icon: {content_error}"
+                ));
+            }
+            (Err(root_error), Err(content_error)) => {
+                return Err(format!(
+                    "Could not set the {label} taskbar icon: root: {root_error}; content: {content_error}"
+                ));
+            }
         }
     }
 
-    #[cfg(target_os = "windows")]
-    set_native_taskbar_icon(&app, &label, taskbar_window, &rgba)?;
+    Ok(())
+}
 
+#[cfg(target_os = "windows")]
+fn encode_program_window_icon(rgba: &[u8]) -> Result<String, String> {
+    let mut png_bytes = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut png_bytes, 32, 32);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder
+            .write_header()
+            .map_err(|error| format!("Could not encode the titlebar icon: {error}"))?;
+        writer
+            .write_image_data(rgba)
+            .map_err(|error| format!("Could not encode the titlebar icon: {error}"))?;
+        writer
+            .finish()
+            .map_err(|error| format!("Could not finalize the titlebar icon: {error}"))?;
+    }
+    Ok(format!(
+        "data:image/png;base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(png_bytes)
+    ))
+}
+
+#[cfg(target_os = "windows")]
+pub(super) fn update_program_window_icon(
+    app: &AppHandle,
+    label: &str,
+    rgba: &[u8],
+) -> Result<(), String> {
+    let icon_url = encode_program_window_icon(rgba)
+        .map_err(|error| format!("Could not encode the {label} titlebar icon: {error}"))?;
+    app.state::<ProgramWindowIcons>()
+        .0
+        .lock()
+        .map_err(|_| "Program window icon state is unavailable".to_string())?
+        .insert(label.to_string(), icon_url);
     Ok(())
 }
 
@@ -830,6 +915,14 @@ pub(super) fn set_native_taskbar_icon(
             hwnd,
             WM_SETICON,
             Some(WPARAM(ICON_BIG as usize)),
+            Some(LPARAM(icon.0 as isize)),
+        )
+    };
+    unsafe {
+        SendMessageW(
+            hwnd,
+            WM_SETICON,
+            Some(WPARAM(ICON_SMALL as usize)),
             Some(LPARAM(icon.0 as isize)),
         )
     };
@@ -1032,6 +1125,11 @@ pub(crate) fn manage_program_window(
 mod tests {
     use super::{content_bounds_for_underlay, maximized_content_bounds_for_underlay};
 
+    #[cfg(target_os = "windows")]
+    use super::encode_program_window_icon;
+    #[cfg(target_os = "windows")]
+    use base64::Engine as _;
+
     #[test]
     fn maximized_content_preserves_the_window_panel_area() {
         assert_eq!(
@@ -1058,6 +1156,34 @@ mod tests {
             maximized_content_bounds_for_underlay((100.0, 40.0, 1200.0, 800.0), 2.0),
             (98.0, 62.5, 1200.0, 777.0)
         );
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn titlebar_icon_data_uri_contains_a_complete_png() {
+        use std::io::Cursor;
+
+        let rgba = [0x21, 0x43, 0x65, 0xff].repeat(32 * 32);
+        let data_url = encode_program_window_icon(&rgba).expect("encode PNG data URI");
+        let encoded = data_url
+            .strip_prefix("data:image/png;base64,")
+            .expect("PNG data URI prefix");
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(encoded)
+            .expect("decode base64");
+        let mut reader = png::Decoder::new(Cursor::new(bytes))
+            .read_info()
+            .expect("read PNG header");
+        let mut decoded = vec![
+            0;
+            reader
+                .output_buffer_size()
+                .expect("decoded PNG buffer size")
+        ];
+        let info = reader.next_frame(&mut decoded).expect("decode PNG image");
+
+        assert_eq!((info.width, info.height), (32, 32));
+        assert_eq!(&decoded[..info.buffer_size()], rgba.as_slice());
     }
 }
 

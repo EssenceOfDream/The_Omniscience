@@ -15,7 +15,6 @@ use super::set_window_app_user_model_id::set_window_app_user_model_id;
 pub(crate) fn configure_program_window_taskbar(
     app: &AppHandle,
     taskbar_window: &WebviewWindow,
-    content_window: &WebviewWindow,
     label: &str,
     fallback_icon: Option<&str>,
 ) -> Result<(), String> {
@@ -72,18 +71,17 @@ pub(crate) fn configure_program_window_taskbar(
         match decode_icon_data_url(icon) {
             Ok(bytes) => match decode_rgba_icon(&bytes) {
                 Ok(rgba) => {
-                    let image = tauri::image::Image::new_owned(rgba.clone(), 32, 32);
-                    if let Err(error) = taskbar_window.set_icon(image.clone()) {
-                        eprintln!("[taskbar] could not set the fallback icon for {label}: {error}");
-                    }
-                    if let Err(error) = content_window.set_icon(image) {
-                        eprintln!("[taskbar] could not set the content icon for {label}: {error}");
-                    }
                     if let Err(error) =
                         super::super::set_native_taskbar_icon(app, label, taskbar_window, &rgba)
                     {
                         eprintln!(
                             "[taskbar] could not set the Explorer taskbar icon for {label}: {error}"
+                        );
+                    }
+                    if let Err(error) = super::super::update_program_window_icon(app, label, &rgba)
+                    {
+                        eprintln!(
+                            "[taskbar] could not update the decoration icon for {label}: {error}"
                         );
                     }
                 }

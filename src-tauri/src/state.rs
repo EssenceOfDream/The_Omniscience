@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::collections::HashSet;
 use std::sync::Mutex;
 
 use serde_json::Value;
@@ -30,6 +31,8 @@ pub(crate) struct ProgramWindowSettings {
 pub(crate) struct ProgramWindowIcons(pub(crate) Mutex<HashMap<String, String>>);
 
 pub(crate) struct ProgramWindowTaskbarIcons(pub(crate) Mutex<HashMap<String, isize>>);
+
+pub(crate) struct ProgramWindowDecorationsReady(pub(crate) Mutex<HashSet<String>>);
 
 pub(crate) struct ProgramWindowRestoreBounds(pub(crate) Mutex<HashMap<String, WindowBounds>>);
 

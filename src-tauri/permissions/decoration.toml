@@ -9,5 +9,6 @@ commands.allow = [
     "decoration_start_move",
     "decoration_start_resize",
     "decoration_state",
+    "decoration_ready",
     "set_program_window_bounds"
 ]

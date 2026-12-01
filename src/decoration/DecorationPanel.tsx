@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Box, IconButton, Typography } from '@mui/material';
 import { ThemeProvider, createTheme } from '@mui/material/styles';
 import { invoke } from '@tauri-apps/api/core';
@@ -28,6 +28,7 @@ const theme = createTheme({
 
 type WindowState = {
   title: string;
+  icon: string | null;
   maximized: boolean;
   minimized: boolean;
   focused: boolean;
@@ -41,9 +42,14 @@ const isWindows =
 export default function DecorationPanel() {
   const cfg = window.__OMNI_DECORATION__;
   const mainLabel = cfg?.mainLabel ?? '';
+  const fallbackIcon = cfg?.icon ?? null;
 
   const [title, setTitle] = useState(cfg?.title ?? '');
+  const [icon, setIcon] = useState(fallbackIcon);
   const [maximized, setMaximized] = useState(false);
+  const [initialStateLoaded, setInitialStateLoaded] = useState(false);
+  const iconRef = useRef<HTMLImageElement>(null);
+  const readyRef = useRef(false);
 
   // ---------- опрос состояния ----------
   useEffect(() => {
@@ -56,7 +62,9 @@ export default function DecorationPanel() {
         if (!alive) return;
         // setState байлит на равных примитивах — лишних ререндеров не будет
         setTitle(s.title);
+        setIcon(s.icon ?? fallbackIcon);
         setMaximized(!!s.maximized);
+        setInitialStateLoaded(true);
       } catch {
         /* окно уже закрыто — молча выходим */
       }
@@ -68,7 +76,42 @@ export default function DecorationPanel() {
       alive = false;
       clearInterval(timer);
     };
-  }, [mainLabel]);
+  }, [fallbackIcon, mainLabel]);
+
+  useEffect(() => {
+    if (!mainLabel || !initialStateLoaded || readyRef.current) return;
+    let active = true;
+    let retryTimer: number | undefined;
+
+    const showWhenReady = async () => {
+      await document.fonts.ready;
+      if (icon && iconRef.current) {
+        try {
+          await iconRef.current.decode();
+        } catch (error) {
+          console.warn('[decoration] titlebar icon could not be decoded', error);
+        }
+      }
+      await new Promise<void>((resolve) => {
+        window.requestAnimationFrame(() => resolve());
+      });
+      if (!active) return;
+
+      try {
+        await invoke('decoration_ready', { mainLabel });
+        readyRef.current = true;
+      } catch (error) {
+        console.error('[decoration] could not show titlebar', error);
+        retryTimer = window.setTimeout(() => void showWhenReady(), 500);
+      }
+    };
+
+    void showWhenReady();
+    return () => {
+      active = false;
+      if (retryTimer !== undefined) window.clearTimeout(retryTimer);
+    };
+  }, [icon, initialStateLoaded, mainLabel]);
 
   // ---------- move / resize ----------
   const startDrag = useCallback(
@@ -184,20 +227,19 @@ export default function DecorationPanel() {
           overflow: 'hidden',
         }}
       >
-        {cfg?.icon && (
-          <Box
-            component="img"
-            src={cfg.icon}
-            alt=""
-            sx={{
-              width: 14,
-              height: 14,
-              objectFit: 'contain',
-              flexShrink: 0,
-              pointerEvents: 'none',
-            }}
-          />
-        )}
+        <Box
+          component="img"
+          ref={iconRef}
+          src={icon ?? undefined}
+          alt=""
+          sx={{
+            width: icon ? 14 : 0,
+            height: icon ? 14 : 0,
+            objectFit: 'contain',
+            flexShrink: 0,
+            pointerEvents: 'none',
+          }}
+        />
 
         <Typography
           noWrap

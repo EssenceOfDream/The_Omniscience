@@ -1,0 +1,4 @@
+[[permission]]
+identifier = "program-window-taskbar-icon"
+description = "Allows a remote program page to update only its own taskbar icon."
+commands.allow = ["set_program_taskbar_icon"]
