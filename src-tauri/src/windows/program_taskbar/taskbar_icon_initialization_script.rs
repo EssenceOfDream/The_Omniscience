@@ -12,62 +12,83 @@ pub(crate) fn taskbar_icon_initialization_script(
 (() => {{
   const label = {label};
   const fallbackIcon = {fallback_icon};
-  const failedSources = new Set();
   let activeSource = null;
   let refreshTimer = 0;
   let refreshing = false;
   let refreshQueued = false;
+  let queuedForce = false;
+
+  const resolveUrl = (value, base) => {{
+    try {{
+      return new URL(value, base).href;
+    }} catch {{
+      return null;
+    }}
+  }};
 
   const sources = () => {{
-    const favicons = Array.from(document.querySelectorAll('link[rel~="icon"]'))
+    const declaredIcons = Array.from(document.querySelectorAll(
+      'link[rel~="icon"], link[rel~="apple-touch-icon"], link[rel~="mask-icon"]'
+    ))
       .map((link) => link.href)
       .filter(Boolean)
       .reverse();
-    favicons.push(new URL("/favicon.ico", window.location.href).href);
-    if (fallbackIcon) favicons.push(fallbackIcon);
-    return Array.from(new Set(favicons));
+    const candidates = [
+      ...declaredIcons,
+      resolveUrl("favicon.ico", document.baseURI),
+      resolveUrl("/favicon.ico", window.location.href),
+      fallbackIcon,
+    ].filter(Boolean);
+    return Array.from(new Set(candidates));
   }};
 
-  const rasterize = (source) => new Promise((resolve, reject) => {{
-    const image = new Image();
-    image.crossOrigin = "anonymous";
-    image.onload = () => {{
-      try {{
-        const canvas = document.createElement("canvas");
-        canvas.width = 32;
-        canvas.height = 32;
-        const context = canvas.getContext("2d", {{ willReadFrequently: true }});
-        if (!context || !image.naturalWidth || !image.naturalHeight) {{
-          throw new Error("The favicon could not be rasterized");
-        }}
-        const scale = Math.min(32 / image.naturalWidth, 32 / image.naturalHeight);
-        const width = Math.max(1, Math.round(image.naturalWidth * scale));
-        const height = Math.max(1, Math.round(image.naturalHeight * scale));
-        context.clearRect(0, 0, 32, 32);
-        context.drawImage(image, (32 - width) / 2, (32 - height) / 2, width, height);
-        resolve(context.getImageData(0, 0, 32, 32).data);
-      }} catch (error) {{
-        reject(error);
-      }}
-    }};
-    image.onerror = () => reject(new Error("Could not load favicon"));
-    image.src = source;
-  }});
+  const rasterize = async (source) => {{
+    let imageSource = source;
+    let objectUrl = null;
+    const sourceUrl = new URL(source, window.location.href);
+    if (sourceUrl.protocol === "http:" || sourceUrl.protocol === "https:") {{
+      const response = await fetch(sourceUrl.href, {{ cache: "reload", mode: "cors" }});
+      if (!response.ok) throw new Error(`Could not load favicon (${{response.status}})`);
+      objectUrl = URL.createObjectURL(await response.blob());
+      imageSource = objectUrl;
+    }}
 
-  const refresh = async () => {{
+    const image = new Image();
+    image.src = imageSource;
+    try {{
+      await image.decode();
+      const canvas = document.createElement("canvas");
+      canvas.width = 32;
+      canvas.height = 32;
+      const context = canvas.getContext("2d", {{ willReadFrequently: true }});
+      if (!context || !image.naturalWidth || !image.naturalHeight) {{
+        throw new Error("The favicon could not be rasterized");
+      }}
+      const scale = Math.min(32 / image.naturalWidth, 32 / image.naturalHeight);
+      const width = Math.max(1, Math.round(image.naturalWidth * scale));
+      const height = Math.max(1, Math.round(image.naturalHeight * scale));
+      context.clearRect(0, 0, 32, 32);
+      context.drawImage(image, (32 - width) / 2, (32 - height) / 2, width, height);
+      return context.getImageData(0, 0, 32, 32).data;
+    }} finally {{
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    }}
+  }};
+
+  const refresh = async (force = false) => {{
     if (refreshing) {{
       refreshQueued = true;
+      queuedForce = queuedForce || force;
       return;
     }}
     refreshing = true;
     try {{
       for (const source of sources()) {{
-        if (source === activeSource || failedSources.has(source)) continue;
+        if (!force && source === activeSource) continue;
         let rgba;
         try {{
           rgba = await rasterize(source);
         }} catch {{
-          failedSources.add(source);
           continue;
         }}
         try {{
@@ -90,17 +111,20 @@ pub(crate) fn taskbar_icon_initialization_script(
     }} finally {{
       refreshing = false;
       if (refreshQueued) {{
+        const forceQueued = queuedForce;
         refreshQueued = false;
-        void refresh();
+        queuedForce = false;
+        void refresh(forceQueued);
       }}
     }}
   }};
 
   const observeFavicons = () => {{
     void refresh();
+    const pollTimer = window.setInterval(() => void refresh(true), 30000);
     const observer = new MutationObserver(() => {{
       window.clearTimeout(refreshTimer);
-      refreshTimer = window.setTimeout(() => void refresh(), 100);
+      refreshTimer = window.setTimeout(() => void refresh(true), 100);
     }});
     observer.observe(document.head || document.documentElement, {{
       subtree: true,
@@ -108,6 +132,11 @@ pub(crate) fn taskbar_icon_initialization_script(
       attributes: true,
       attributeFilter: ["href", "rel"],
     }});
+    window.addEventListener("pagehide", () => {{
+      window.clearTimeout(refreshTimer);
+      window.clearInterval(pollTimer);
+      observer.disconnect();
+    }}, {{ once: true }});
   }};
 
   if (document.readyState === "loading") {{

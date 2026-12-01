@@ -33,8 +33,8 @@ use crate::{
     },
     node::{NodeBridge, node_request, request_node, start_node_bridge},
     state::{
-        ControlsCrossMode, DesktopContextMenuState, ProgramWindowIcons, ThemeSettingsState,
-        WorkspaceGeometry,
+        ControlsCrossMode, DesktopContextMenuState, ProgramWindowIcons, ProgramWindowRestoreBounds,
+        ProgramWindowTaskbarIcons, ThemeSettingsState, WorkspaceGeometry,
     },
     theme::{
         current_theme_settings, default_theme_settings, normalize_theme_settings, update_theme,
@@ -86,6 +86,12 @@ pub fn run() {
                 runtime,
             ))));
             app.manage(ProgramWindowIcons(std::sync::Mutex::new(
+                std::collections::HashMap::new(),
+            )));
+            app.manage(ProgramWindowRestoreBounds(std::sync::Mutex::new(
+                std::collections::HashMap::new(),
+            )));
+            app.manage(ProgramWindowTaskbarIcons(std::sync::Mutex::new(
                 std::collections::HashMap::new(),
             )));
             app.manage(DesktopContextMenuState(std::sync::Mutex::new(

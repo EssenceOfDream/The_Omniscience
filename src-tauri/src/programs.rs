@@ -7,12 +7,16 @@ use std::{
 use serde_json::{Value, json};
 
 const COMPONENT_APP_ENTRIES: [&str; 4] = ["Index.tsx", "Index.ts", "Index.jsx", "Index.js"];
-const ICONS: [(&str, &str); 5] = [
+const ICONS: [(&str, &str); 9] = [
     (".ico", "image/x-icon"),
     (".jpeg", "image/jpeg"),
     (".jpg", "image/jpeg"),
     (".png", "image/png"),
     (".svg", "image/svg+xml"),
+    (".webp", "image/webp"),
+    (".gif", "image/gif"),
+    (".bmp", "image/bmp"),
+    (".avif", "image/avif"),
 ];
 
 #[derive(Default)]
@@ -270,7 +274,7 @@ pub(crate) fn overview_apps(root: &Path, platform: &str) -> Result<Value, String
 
 #[cfg(test)]
 mod tests {
-    use super::{encode_base64, find_program, list_programs, overview_apps};
+    use super::{encode_base64, find_program, list_programs, overview_apps, program_icon};
     use serde_json::json;
     use std::{
         fs,
@@ -393,6 +397,23 @@ mod tests {
             .expect("web app should be listed");
         assert_eq!(webapp["url"], "/omniscience/webapps/site/index.html");
         assert_eq!(webapp["type"], "webapp");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn program_icon_supports_webp_fallbacks() {
+        let root = test_root();
+        let icon_path = root.join("webapps/site/favicon.webp");
+        fs::create_dir_all(icon_path.parent().unwrap()).unwrap();
+        fs::write(&icon_path, b"webp-icon").unwrap();
+
+        assert!(
+            program_icon(&root, "webapps", "site")
+                .unwrap()
+                .unwrap()
+                .starts_with("data:image/webp;base64,")
+        );
+
         fs::remove_dir_all(root).unwrap();
     }
 

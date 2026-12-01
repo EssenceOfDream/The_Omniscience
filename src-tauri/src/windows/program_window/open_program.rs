@@ -10,7 +10,7 @@ use crate::{
     componentapp::component_app_init_script,
     node::{call_node, runtime_root},
     programs::{encode_uri_component, find_program, list_programs, program_icon},
-    state::{ProgramWindowIcons, WorkspaceGeometry},
+    state::{ProgramWindowIcons, ProgramWindowRestoreBounds, WorkspaceGeometry},
     theme::{current_theme_settings, window_chrome_initialization_script},
     workspace::below_panel_bounds,
 };
@@ -22,7 +22,6 @@ use super::{
     },
     popup_window_handler,
     program_window_id::PROGRAM_WINDOW_ID,
-    set_window_app_user_model_id::set_window_app_user_model_id,
 };
 
 #[cfg(target_os = "windows")]
@@ -228,15 +227,8 @@ pub(crate) async fn open_program(
         let root_lbl = root_label(&label);
         let root = build_root_window(&app, &root_lbl)
             .map_err(|error| format!("Could not create root for {label}: {error}"))?;
-
-        // Устанавливаем уникальный AUMID для root-окна
-        #[cfg(target_os = "windows")]
-        if let Ok(hwnd) = root.hwnd() {
-            let aumid = format!("Omni.Program.{label}"); // уникально для каждого окна
-            if let Err(error) = set_window_app_user_model_id(hwnd, &aumid) {
-                eprintln!("[taskbar] could not set AUMID for {label}: {error}");
-            }
-        }
+        root.set_title(name)
+            .map_err(|error| format!("Could not set taskbar title for {label}: {error}"))?;
 
         Some(root)
     } else {
@@ -280,31 +272,40 @@ pub(crate) async fn open_program(
 
     #[cfg(target_os = "windows")]
     if need_decoration {
-        if let Err(error) = program_taskbar::configure_program_window_taskbar(&window, &label) {
+        let taskbar_window = root
+            .as_ref()
+            .ok_or_else(|| format!("Taskbar root for {label} is unavailable"))?;
+        if let Err(error) = program_taskbar::configure_program_window_taskbar(
+            &app,
+            taskbar_window,
+            &window,
+            &label,
+            icon.as_deref(),
+        ) {
             let _ = window.close();
             close_underlay(&app, &label);
-            if let Some(root) = root.as_ref() {
-                let _ = root.close();
-            }
+            let _ = taskbar_window.close();
             return Err(error);
+        }
+        if let Err(error) = taskbar_window.set_skip_taskbar(false) {
+            let _ = window.close();
+            close_underlay(&app, &label);
+            let _ = taskbar_window.close();
+            return Err(format!(
+                "Could not add {label} to the Explorer taskbar: {error}"
+            ));
+        }
+        if let Err(error) = taskbar_window.show() {
+            let _ = window.close();
+            close_underlay(&app, &label);
+            let _ = taskbar_window.close();
+            return Err(format!("Could not show taskbar root for {label}: {error}"));
         }
         if let Err(error) = window.show() {
             let _ = window.close();
             close_underlay(&app, &label);
-            if let Some(root) = root.as_ref() {
-                let _ = root.close();
-            }
+            let _ = taskbar_window.close();
             return Err(format!("Could not show {label}: {error}"));
-        }
-        if let Err(error) = window.set_skip_taskbar(false) {
-            let _ = window.close();
-            close_underlay(&app, &label);
-            if let Some(root) = root.as_ref() {
-                let _ = root.close();
-            }
-            return Err(format!(
-                "Could not add {label} to the Explorer taskbar: {error}"
-            ));
         }
         if let Err(error) = window.set_focus() {
             let _ = window.close();
@@ -350,6 +351,11 @@ pub(crate) async fn open_program(
             if let Some(icons) = app_handle.try_state::<ProgramWindowIcons>() {
                 if let Ok(mut icons) = icons.0.lock() {
                     icons.remove(&window_label);
+                }
+            }
+            if let Some(bounds) = app_handle.try_state::<ProgramWindowRestoreBounds>() {
+                if let Ok(mut bounds) = bounds.0.lock() {
+                    bounds.remove(&window_label);
                 }
             }
             if has_decoration {

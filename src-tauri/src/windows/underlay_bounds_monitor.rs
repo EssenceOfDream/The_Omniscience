@@ -5,12 +5,14 @@ use std::{
 
 use tauri::{AppHandle, Manager, WebviewWindow};
 
-use super::{underlay_bounds, underlay_label};
+use super::{root_label, underlay_bounds, underlay_label};
 
 #[cfg(target_os = "windows")]
 use windows::Win32::{
     Foundation::RECT,
-    UI::WindowsAndMessaging::{GetWindowRect, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos},
+    UI::WindowsAndMessaging::{
+        GetWindowRect, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SetWindowPos,
+    },
 };
 
 const POLL_INTERVAL: Duration = Duration::from_millis(16);
@@ -58,7 +60,10 @@ fn synchronize_bounds(
     underlay: &WebviewWindow,
     underlay_visible: &mut bool,
 ) -> Result<(), String> {
-    if main
+    let state_window = app
+        .get_webview_window(&root_label(main_label))
+        .unwrap_or_else(|| main.clone());
+    if state_window
         .is_minimized()
         .map_err(|error| format!("Could not check whether {main_label} is minimized: {error}"))?
     {
@@ -79,7 +84,7 @@ fn synchronize_bounds(
         .map_err(|error| format!("Could not read scale factor for {main_label}: {error}"))?;
     let target_bounds = (x, y, width, height);
     #[cfg(target_os = "windows")]
-    synchronize_native_bounds(underlay, scale_factor, target_bounds, main_label)?;
+    synchronize_native_bounds(main, underlay, scale_factor, target_bounds, main_label)?;
     #[cfg(not(target_os = "windows"))]
     synchronize_tauri_bounds(underlay, scale_factor, target_bounds, main_label)?;
 
@@ -87,6 +92,8 @@ fn synchronize_bounds(
         underlay
             .show()
             .map_err(|error| format!("Could not show underlay for {main_label}: {error}"))?;
+        #[cfg(target_os = "windows")]
+        place_underlay_behind_main(main, underlay, main_label)?;
         *underlay_visible = true;
     }
     Ok(())
@@ -94,6 +101,7 @@ fn synchronize_bounds(
 
 #[cfg(target_os = "windows")]
 fn synchronize_native_bounds(
+    main: &WebviewWindow,
     underlay: &WebviewWindow,
     scale_factor: f64,
     (x, y, width, height): (f64, f64, f64, f64),
@@ -102,6 +110,9 @@ fn synchronize_native_bounds(
     let hwnd = underlay
         .hwnd()
         .map_err(|error| format!("Could not read underlay handle for {main_label}: {error}"))?;
+    let main_hwnd = main
+        .hwnd()
+        .map_err(|error| format!("Could not read content handle for {main_label}: {error}"))?;
     let mut current = RECT::default();
     unsafe { GetWindowRect(hwnd, &mut current) }
         .map_err(|error| format!("Could not read underlay bounds for {main_label}: {error}"))?;
@@ -121,24 +132,54 @@ fn synchronize_native_bounds(
         size.height as f64,
     ];
 
-    if coordinates_differ(current_bounds[..2].try_into().unwrap(), target_bounds[..2].try_into().unwrap())
-        || coordinates_differ(current_bounds[2..].try_into().unwrap(), target_bounds[2..].try_into().unwrap())
-    {
+    if coordinates_differ(
+        current_bounds[..2].try_into().unwrap(),
+        target_bounds[..2].try_into().unwrap(),
+    ) || coordinates_differ(
+        current_bounds[2..].try_into().unwrap(),
+        target_bounds[2..].try_into().unwrap(),
+    ) {
         unsafe {
             SetWindowPos(
                 hwnd,
-                None,
+                Some(main_hwnd),
                 position.x,
                 position.y,
                 size.width as i32,
                 size.height as i32,
-                SWP_NOACTIVATE | SWP_NOZORDER,
+                SWP_NOACTIVATE | SWP_NOOWNERZORDER,
             )
         }
         .map_err(|error| format!("Could not update underlay bounds for {main_label}: {error}"))?;
     }
 
     Ok(())
+}
+
+#[cfg(target_os = "windows")]
+fn place_underlay_behind_main(
+    main: &WebviewWindow,
+    underlay: &WebviewWindow,
+    main_label: &str,
+) -> Result<(), String> {
+    let hwnd = underlay
+        .hwnd()
+        .map_err(|error| format!("Could not read underlay handle for {main_label}: {error}"))?;
+    let main_hwnd = main
+        .hwnd()
+        .map_err(|error| format!("Could not read content handle for {main_label}: {error}"))?;
+    unsafe {
+        SetWindowPos(
+            hwnd,
+            Some(main_hwnd),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOMOVE | SWP_NOSIZE,
+        )
+    }
+    .map_err(|error| format!("Could not place underlay behind {main_label}: {error}"))
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -160,7 +201,9 @@ fn synchronize_tauri_bounds(
     if coordinates_differ([current_position.x, current_position.y], [x, y]) {
         underlay
             .set_position(tauri::Position::Logical(tauri::LogicalPosition::new(x, y)))
-            .map_err(|error| format!("Could not update underlay position for {main_label}: {error}"))?;
+            .map_err(|error| {
+                format!("Could not update underlay position for {main_label}: {error}")
+            })?;
     }
     if coordinates_differ([current_size.width, current_size.height], [width, height]) {
         underlay

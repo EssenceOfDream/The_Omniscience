@@ -5,7 +5,10 @@ use windows::Win32::{
     Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow},
 };
 
-pub(super) fn get_monitor_bounds(hwnd: usize, window_name: &str) -> Result<RECT, String> {
+fn get_monitor_info(
+    hwnd: usize,
+    window_name: &str,
+) -> Result<windows::Win32::Graphics::Gdi::MONITORINFO, String> {
     let monitor = unsafe { MonitorFromWindow(HWND(hwnd as *mut _), MONITOR_DEFAULTTONEAREST) };
     if monitor.is_invalid() {
         return Err(format!(
@@ -22,5 +25,13 @@ pub(super) fn get_monitor_bounds(hwnd: usize, window_name: &str) -> Result<RECT,
             "Could not read the {window_name} window's monitor bounds"
         ));
     }
-    Ok(info.rcMonitor)
+    Ok(info)
+}
+
+pub(super) fn get_monitor_bounds(hwnd: usize, window_name: &str) -> Result<RECT, String> {
+    Ok(get_monitor_info(hwnd, window_name)?.rcMonitor)
+}
+
+pub(super) fn get_monitor_work_area(hwnd: usize, window_name: &str) -> Result<RECT, String> {
+    Ok(get_monitor_info(hwnd, window_name)?.rcWork)
 }

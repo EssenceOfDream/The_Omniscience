@@ -6,10 +6,17 @@ use tauri::{
     WindowEvent,
 };
 
+#[cfg(target_os = "windows")]
+use windows::Win32::{
+    Foundation::{LPARAM, WPARAM},
+    UI::WindowsAndMessaging::{CreateIcon, DestroyIcon, HICON, ICON_BIG, SendMessageW, WM_SETICON},
+};
+
 use crate::{
     state::{
-        ManagedProgramWindow, ProgramWindowIcons, ProgramWindowSettings, WindowBounds,
-        WorkspaceGeometry, window_backdrop_effects,
+        ManagedProgramWindow, ProgramWindowIcons, ProgramWindowRestoreBounds,
+        ProgramWindowSettings, ProgramWindowTaskbarIcons, WindowBounds, WorkspaceGeometry,
+        window_backdrop_effects,
     },
     theme::{current_theme_settings, window_chrome_initialization_script},
     workspace::set_windows_shell_layer,
@@ -58,7 +65,7 @@ pub(crate) use program_window::open_program;
 #[cfg(target_os = "windows")]
 pub(crate) use shell_window_layer::set_shell_window_layer;
 
-/// Root-окно владеет прозрачной подложкой, а подложка — окном содержимого.
+/// Root contains the window surfaces and owns the Explorer taskbar entry.
 fn root_label(main_label: &str) -> String {
     format!("root-{main_label}")
 }
@@ -67,22 +74,37 @@ fn build_root_window(app: &AppHandle, label: &str) -> Result<WebviewWindow, Stri
     let blank = tauri::Url::parse("about:blank")
         .map_err(|error| format!("Could not build blank URL for {label}: {error}"))?;
 
-    let root = WebviewWindowBuilder::new(app, label, WebviewUrl::External(blank))
+    let builder = WebviewWindowBuilder::new(app, label, WebviewUrl::External(blank))
         .title("")
         .inner_size(1.0, 1.0)
         .position(0.0, 0.0)
         .decorations(false)
-        .resizable(false)
-        .minimizable(false)
-        .maximizable(false)
+        .resizable(true)
+        .minimizable(true)
+        .maximizable(true)
         .skip_taskbar(false)
         .transparent(true)
         .shadow(false)
         .focused(false)
-        .focusable(false)
-        .visible(true)
+        .visible(true);
+
+    #[cfg(target_os = "windows")]
+    let builder = builder.visible(false);
+
+    let root = builder
         .build()
         .map_err(|error| format!("Could not create root window {label}: {error}"))?;
+
+    #[cfg(target_os = "windows")]
+    {
+        let app = app.clone();
+        let main_label = label.strip_prefix("root-").unwrap_or(label).to_string();
+        root.on_window_event(move |event| {
+            if matches!(event, WindowEvent::Destroyed) {
+                clear_native_taskbar_icon(&app, &main_label);
+            }
+        });
+    }
 
     // Root — чисто декоративный контейнер, клики он не перехватывает.
     let _ = root.set_ignore_cursor_events(true);
@@ -159,6 +181,9 @@ pub(crate) fn list_program_windows(
         .into_iter()
         .filter(|(label, _)| label.starts_with("program-") || label.starts_with("component-"))
         .map(|(label, window)| {
+            let state_window = app
+                .get_webview_window(&root_label(&label))
+                .unwrap_or_else(|| window.clone());
             let scale_factor = window
                 .scale_factor()
                 .map_err(|error| format!("Could not read window scale: {error}"))?;
@@ -176,13 +201,13 @@ pub(crate) fn list_program_windows(
                 title: window
                     .title()
                     .map_err(|error| format!("Could not read window title: {error}"))?,
-                minimized: window
+                minimized: state_window
                     .is_minimized()
                     .map_err(|error| format!("Could not read window state: {error}"))?,
                 focused: window
                     .is_focused()
                     .map_err(|error| format!("Could not read window state: {error}"))?,
-                maximized: window
+                maximized: state_window
                     .is_maximized()
                     .map_err(|error| format!("Could not read window state: {error}"))?,
                 x: position.x,
@@ -209,7 +234,70 @@ fn get_program_window(app: &AppHandle, label: &str) -> Result<WebviewWindow, Str
 // ============================================================
 
 const DECORATION_HEIGHT: f64 = 24.0;
-const DECORATION_Y_OFFSET: f64 = 1.0 - DECORATION_HEIGHT;
+const DECORATION_TOP_OFFSET: f64 = DECORATION_HEIGHT - 1.0;
+const DECORATION_Y_OFFSET: f64 = -DECORATION_TOP_OFFSET;
+
+fn content_bounds_for_underlay(
+    (x, y, width, height): (f64, f64, f64, f64),
+) -> (f64, f64, f64, f64) {
+    (
+        x,
+        y + DECORATION_TOP_OFFSET,
+        width,
+        (height - DECORATION_TOP_OFFSET).max(1.0),
+    )
+}
+
+fn maximized_content_bounds_for_underlay(
+    bounds: (f64, f64, f64, f64),
+    scale_factor: f64,
+) -> (f64, f64, f64, f64) {
+    let (x, y, width, height) = content_bounds_for_underlay(bounds);
+    (
+        x - 4.0 / scale_factor,
+        y - 1.0 / scale_factor,
+        width,
+        height,
+    )
+}
+
+fn root_maximized_bounds(
+    root: &WebviewWindow,
+    main_label: &str,
+) -> Result<(f64, f64, f64, f64), String> {
+    let scale_factor = root
+        .scale_factor()
+        .map_err(|error| format!("Could not read {main_label} scale: {error}"))?;
+
+    #[cfg(target_os = "windows")]
+    {
+        let hwnd = root
+            .hwnd()
+            .map_err(|error| format!("Could not read {main_label} root handle: {error}"))?;
+        let area = monitor_bounds::get_monitor_work_area(hwnd.0 as usize, main_label)?;
+        let width = u32::try_from(area.right - area.left)
+            .map_err(|_| format!("Invalid work area width for {main_label}"))?;
+        let height = u32::try_from(area.bottom - area.top)
+            .map_err(|_| format!("Invalid work area height for {main_label}"))?;
+        let position =
+            tauri::PhysicalPosition::new(area.left, area.top).to_logical::<f64>(scale_factor);
+        let size = tauri::PhysicalSize::new(width, height).to_logical::<f64>(scale_factor);
+        return Ok((position.x, position.y, size.width, size.height));
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        let position = root
+            .inner_position()
+            .map_err(|error| format!("Could not read {main_label} position: {error}"))?
+            .to_logical::<f64>(scale_factor);
+        let size = root
+            .inner_size()
+            .map_err(|error| format!("Could not read {main_label} size: {error}"))?
+            .to_logical::<f64>(scale_factor);
+        Ok((position.x, position.y, size.width, size.height))
+    }
+}
 
 fn decoration_label(main: &str) -> String {
     format!("decoration-{main}")
@@ -300,7 +388,12 @@ fn sync_decoration_bounds(app: &AppHandle, main_label: &str) -> Result<(), Strin
         return Ok(());
     };
 
-    if main.is_minimized().unwrap_or(false) {
+    let minimized = app
+        .get_webview_window(&root_label(main_label))
+        .unwrap_or_else(|| main.clone())
+        .is_minimized()
+        .map_err(|error| format!("Could not check whether {main_label} is minimized: {error}"))?;
+    if minimized {
         let _ = decoration.hide();
         return Ok(());
     }
@@ -484,10 +577,13 @@ pub(crate) fn decoration_start_resize(
 #[tauri::command]
 pub(crate) fn decoration_state(app: AppHandle, main_label: String) -> Result<Value, String> {
     let window = get_program_window(&app, &main_label)?;
+    let state_window = app
+        .get_webview_window(&root_label(&main_label))
+        .unwrap_or_else(|| window.clone());
     Ok(json!({
         "title": window.title().map_err(|e| e.to_string())?,
-        "maximized": window.is_maximized().map_err(|e| e.to_string())?,
-        "minimized": window.is_minimized().map_err(|e| e.to_string())?,
+        "maximized": state_window.is_maximized().map_err(|e| e.to_string())?,
+        "minimized": state_window.is_minimized().map_err(|e| e.to_string())?,
         "focused": window.is_focused().map_err(|e| e.to_string())?,
     }))
 }
@@ -511,6 +607,15 @@ pub(crate) fn prepare_program_window_drag(
         return Err("Invalid window drag mode or resize direction".to_string());
     }
     let window = get_program_window(&app, &label)?;
+    if mode == "resize"
+        && app
+            .get_webview_window(&root_label(&label))
+            .unwrap_or_else(|| window.clone())
+            .is_maximized()
+            .map_err(|error| format!("Could not read window state: {error}"))?
+    {
+        return Err("A maximized window cannot be resized".to_string());
+    }
 
     #[cfg(target_os = "windows")]
     {
@@ -657,17 +762,100 @@ pub(crate) fn set_program_taskbar_icon(
         return Err("The taskbar icon must be exactly 32 by 32 RGBA pixels".to_string());
     }
 
-    // Program window is a WS_CHILD of root on Windows, so the taskbar
-    // entry belongs to root. Set the icon there so Explorer shows the
-    // app icon instead of the main process icon.
     let root_lbl = root_label(&label);
-    let target = app.get_webview_window(&root_lbl).unwrap_or(window);
+    let image = tauri::image::Image::new_owned(rgba.clone(), width, height);
+    let root = app.get_webview_window(&root_lbl);
+    #[cfg(target_os = "windows")]
+    let taskbar_window = root.as_ref().unwrap_or(&window);
+    let root_result = root
+        .as_ref()
+        .map(|root| root.set_icon(image.clone()))
+        .transpose();
+    let content_result = window.set_icon(image);
+    match (root_result, content_result) {
+        (Ok(_), Ok(())) => {}
+        (Err(root_error), Ok(())) => {
+            eprintln!("[taskbar] could not set the root icon for {label}: {root_error}");
+        }
+        (Ok(_), Err(content_error)) if root.is_some() => {
+            eprintln!("[taskbar] could not set the content icon for {label}: {content_error}");
+        }
+        (Ok(_), Err(content_error)) => {
+            return Err(format!(
+                "Could not set the {label} taskbar icon: {content_error}"
+            ));
+        }
+        (Err(root_error), Err(content_error)) => {
+            return Err(format!(
+                "Could not set the {label} taskbar icon: root: {root_error}; content: {content_error}"
+            ));
+        }
+    }
 
-    target
-        .set_icon(tauri::image::Image::new_owned(rgba, width, height))
-        .map_err(|error| format!("Could not set the {label} taskbar icon: {error}"))?;
+    #[cfg(target_os = "windows")]
+    set_native_taskbar_icon(&app, &label, taskbar_window, &rgba)?;
 
     Ok(())
+}
+
+#[cfg(target_os = "windows")]
+pub(super) fn set_native_taskbar_icon(
+    app: &AppHandle,
+    label: &str,
+    window: &WebviewWindow,
+    rgba: &[u8],
+) -> Result<(), String> {
+    let taskbar_icons = app.state::<ProgramWindowTaskbarIcons>();
+    let mut icons = taskbar_icons
+        .0
+        .lock()
+        .map_err(|_| "Program window taskbar icon state is unavailable".to_string())?;
+    let hwnd = window
+        .hwnd()
+        .map_err(|error| format!("Could not read the {label} taskbar handle: {error}"))?;
+    let mut bgra = rgba.to_vec();
+    let mut and_mask = vec![0u8; 32 * 32 / 8];
+    for (index, pixel) in bgra.chunks_exact_mut(4).enumerate() {
+        pixel.swap(0, 2);
+        if pixel[3] == 0 {
+            let x = index % 32;
+            let y = index / 32;
+            and_mask[y * 4 + x / 8] |= 0x80 >> (x % 8);
+        }
+    }
+    let icon = unsafe { CreateIcon(None, 32, 32, 1, 32, and_mask.as_ptr(), bgra.as_ptr()) }
+        .map_err(|error| format!("Could not create the {label} taskbar icon: {error}"))?;
+    unsafe {
+        SendMessageW(
+            hwnd,
+            WM_SETICON,
+            Some(WPARAM(ICON_BIG as usize)),
+            Some(LPARAM(icon.0 as isize)),
+        )
+    };
+    if let Some(previous) = icons.insert(label.to_string(), icon.0 as isize) {
+        if let Err(error) = unsafe { DestroyIcon(HICON(previous as *mut _)) } {
+            eprintln!("[taskbar] could not release the previous icon for {label}: {error}");
+        }
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "windows")]
+fn clear_native_taskbar_icon(app: &AppHandle, label: &str) {
+    let icons = app.state::<ProgramWindowTaskbarIcons>();
+    let icon = match icons.0.lock() {
+        Ok(mut icons) => icons.remove(label),
+        Err(error) => {
+            eprintln!("[taskbar] could not clear the icon state for {label}: {error}");
+            return;
+        }
+    };
+    if let Some(icon) = icon {
+        if let Err(error) = unsafe { DestroyIcon(HICON(icon as *mut _)) } {
+            eprintln!("[taskbar] could not release the icon for {label}: {error}");
+        }
+    }
 }
 
 #[tauri::command]
@@ -696,8 +884,17 @@ pub(crate) fn manage_program_window(
     let window = app
         .get_webview_window(&label)
         .ok_or_else(|| format!("Program window {label} is no longer open"))?;
+    let root_window = app.get_webview_window(&root_label(&label));
+    let root = root_window.clone().unwrap_or_else(|| window.clone());
     match action.as_str() {
         "focus" => {
+            if root
+                .is_minimized()
+                .map_err(|error| format!("Could not read window state: {error}"))?
+            {
+                root.unminimize()
+                    .map_err(|error| format!("Could not restore {label}: {error}"))?;
+            }
             if window
                 .is_minimized()
                 .map_err(|error| format!("Could not read window state: {error}"))?
@@ -711,23 +908,114 @@ pub(crate) fn manage_program_window(
                 .map_err(|error| format!("Could not focus {label}: {error}"))?;
         }
         "minimize" => {
-            window
-                .minimize()
+            root.minimize()
                 .map_err(|error| format!("Could not minimize {label}: {error}"))?;
         }
         "maximize" => {
-            if window
+            if root_window.is_none() {
+                if window
+                    .is_maximized()
+                    .map_err(|error| format!("Could not read window state: {error}"))?
+                {
+                    window
+                        .unmaximize()
+                        .map_err(|error| format!("Could not restore {label}: {error}"))?;
+                } else {
+                    window
+                        .maximize()
+                        .map_err(|error| format!("Could not maximize {label}: {error}"))?;
+                }
+            } else if root
                 .is_maximized()
                 .map_err(|error| format!("Could not read window state: {error}"))?
             {
-                window
-                    .unmaximize()
+                let restore_bounds = app
+                    .state::<ProgramWindowRestoreBounds>()
+                    .0
+                    .lock()
+                    .map_err(|_| "Program window restore state is unavailable".to_string())?
+                    .get(&label)
+                    .copied()
+                    .ok_or_else(|| format!("Restore bounds for {label} are unavailable"))?;
+                root.unmaximize()
                     .map_err(|error| format!("Could not restore {label}: {error}"))?;
-            } else {
+                let bounds = content_bounds_for_underlay((
+                    restore_bounds.x,
+                    restore_bounds.y,
+                    restore_bounds.width,
+                    restore_bounds.height,
+                ));
                 window
-                    .maximize()
+                    .set_position(tauri::Position::Logical(tauri::LogicalPosition::new(
+                        bounds.0, bounds.1,
+                    )))
+                    .and_then(|_| {
+                        window.set_size(tauri::Size::Logical(tauri::LogicalSize::new(
+                            bounds.2, bounds.3,
+                        )))
+                    })
+                    .map_err(|error| format!("Could not restore {label} bounds: {error}"))?;
+                window
+                    .set_resizable(label.starts_with("component-"))
+                    .map_err(|error| format!("Could not restore {label} resize state: {error}"))?;
+                app.state::<ProgramWindowRestoreBounds>()
+                    .0
+                    .lock()
+                    .map_err(|_| "Program window restore state is unavailable".to_string())?
+                    .remove(&label);
+            } else {
+                let restore_bounds = underlay_bounds(&app, &label)?
+                    .ok_or_else(|| format!("Could not read {label} bounds before maximizing"))?;
+                let restore_bounds_state = app.state::<ProgramWindowRestoreBounds>();
+                let mut restore_state = restore_bounds_state
+                    .0
+                    .lock()
+                    .map_err(|_| "Program window restore state is unavailable".to_string())?;
+                root.set_position(tauri::Position::Logical(tauri::LogicalPosition::new(
+                    restore_bounds.0,
+                    restore_bounds.1,
+                )))
+                .and_then(|_| {
+                    root.set_size(tauri::Size::Logical(tauri::LogicalSize::new(
+                        restore_bounds.2,
+                        restore_bounds.3,
+                    )))
+                })
+                .map_err(|error| format!("Could not prepare {label} for maximizing: {error}"))?;
+                root.maximize()
                     .map_err(|error| format!("Could not maximize {label}: {error}"))?;
+                restore_state.insert(
+                    label.clone(),
+                    WindowBounds {
+                        x: restore_bounds.0,
+                        y: restore_bounds.1,
+                        width: restore_bounds.2,
+                        height: restore_bounds.3,
+                    },
+                );
+                drop(restore_state);
+                let maximized_bounds = root_maximized_bounds(&root, &label)?;
+                let scale_factor = root
+                    .scale_factor()
+                    .map_err(|error| format!("Could not read {label} scale: {error}"))?;
+                let bounds = maximized_content_bounds_for_underlay(maximized_bounds, scale_factor);
+                window
+                    .set_position(tauri::Position::Logical(tauri::LogicalPosition::new(
+                        bounds.0, bounds.1,
+                    )))
+                    .and_then(|_| {
+                        window.set_size(tauri::Size::Logical(tauri::LogicalSize::new(
+                            bounds.2, bounds.3,
+                        )))
+                    })
+                    .map_err(|error| format!("Could not resize {label} for maximizing: {error}"))?;
+                window
+                    .set_resizable(false)
+                    .map_err(|error| format!("Could not disable resizing for {label}: {error}"))?;
             }
+            window
+                .set_focus()
+                .map_err(|error| format!("Could not focus {label} after maximizing: {error}"))?;
         }
         "close" => window
             .close()
@@ -738,6 +1026,39 @@ pub(crate) fn manage_program_window(
     app.emit("managed-windows-changed", ())
         .map_err(|error| format!("Could not notify the workspace: {error}"))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{content_bounds_for_underlay, maximized_content_bounds_for_underlay};
+
+    #[test]
+    fn maximized_content_preserves_the_window_panel_area() {
+        assert_eq!(
+            content_bounds_for_underlay((100.0, 40.0, 1200.0, 800.0)),
+            (100.0, 63.0, 1200.0, 777.0)
+        );
+    }
+
+    #[test]
+    fn restored_content_never_has_zero_height() {
+        assert_eq!(
+            content_bounds_for_underlay((0.0, 0.0, 100.0, 10.0)),
+            (0.0, 23.0, 100.0, 1.0)
+        );
+    }
+
+    #[test]
+    fn maximized_content_offset_is_measured_in_physical_pixels() {
+        assert_eq!(
+            maximized_content_bounds_for_underlay((100.0, 40.0, 1200.0, 800.0), 1.0),
+            (96.0, 62.0, 1200.0, 777.0)
+        );
+        assert_eq!(
+            maximized_content_bounds_for_underlay((100.0, 40.0, 1200.0, 800.0), 2.0),
+            (98.0, 62.5, 1200.0, 777.0)
+        );
+    }
 }
 
 #[tauri::command]
@@ -758,6 +1079,14 @@ pub(crate) fn set_program_window_bounds(
     let window = app
         .get_webview_window(&label)
         .ok_or_else(|| format!("Program window {label} is no longer open"))?;
+    if app
+        .get_webview_window(&root_label(&label))
+        .unwrap_or_else(|| window.clone())
+        .is_maximized()
+        .map_err(|error| format!("Could not read window state: {error}"))?
+    {
+        return Err("A maximized window cannot be resized".to_string());
+    }
     window
         .set_position(tauri::Position::Logical(tauri::LogicalPosition::new(x, y)))
         .map_err(|error| format!("Could not move {label}: {error}"))?;

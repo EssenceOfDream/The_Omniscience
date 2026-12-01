@@ -29,6 +29,10 @@ pub(crate) struct ProgramWindowSettings {
 
 pub(crate) struct ProgramWindowIcons(pub(crate) Mutex<HashMap<String, String>>);
 
+pub(crate) struct ProgramWindowTaskbarIcons(pub(crate) Mutex<HashMap<String, isize>>);
+
+pub(crate) struct ProgramWindowRestoreBounds(pub(crate) Mutex<HashMap<String, WindowBounds>>);
+
 pub(crate) struct ThemeSettingsState(pub(crate) Mutex<Value>);
 
 pub(crate) struct DesktopContextMenuState(pub(crate) Mutex<Value>);

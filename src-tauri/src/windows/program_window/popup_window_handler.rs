@@ -6,6 +6,7 @@ use tauri::{
 };
 use tauri_plugin_opener::OpenerExt;
 
+use crate::state::{ProgramWindowIcons, ProgramWindowRestoreBounds};
 use crate::theme::{current_theme_settings, window_chrome_initialization_script};
 
 use super::{
@@ -15,7 +16,6 @@ use super::{
     },
     is_supported_popup_url,
     popup_window_id::POPUP_WINDOW_ID,
-    set_window_app_user_model_id::set_window_app_user_model_id,
 };
 
 #[cfg(target_os = "windows")]
@@ -84,15 +84,10 @@ pub(super) fn popup_window_handler(
                 return NewWindowResponse::Deny;
             }
         };
-
-        // Устанавливаем уникальный AUMID для root-окна,
-        // чтобы Explorer не группировал попап с другими окнами.
-        #[cfg(target_os = "windows")]
-        if let Ok(hwnd) = root.hwnd() {
-            let aumid = format!("Omni.Program.{label}");
-            if let Err(error) = set_window_app_user_model_id(hwnd, &aumid) {
-                eprintln!("[taskbar] could not set AUMID for {label}: {error}");
-            }
+        if let Err(error) = root.set_title(&title) {
+            eprintln!("[popup] could not set taskbar title for {label}: {error}");
+            let _ = root.close();
+            return NewWindowResponse::Deny;
         }
 
         // Подложка создаётся по ссылке на root — root ещё жив.
@@ -138,10 +133,38 @@ pub(super) fn popup_window_handler(
         match builder.build() {
             Ok(window) => {
                 #[cfg(target_os = "windows")]
-                if let Err(error) =
-                    program_taskbar::configure_program_window_taskbar(&window, &label)
-                {
+                if let Err(error) = program_taskbar::configure_program_window_taskbar(
+                    &app_handle,
+                    &root,
+                    &window,
+                    &label,
+                    fallback_icon.as_deref(),
+                ) {
                     eprintln!("[popup] could not expose {label} in Explorer: {error}");
+                    let _ = window.close();
+                    close_underlay(&app_handle, &label);
+                    let _ = root.close();
+                    return NewWindowResponse::Deny;
+                }
+                #[cfg(target_os = "windows")]
+                if let Err(error) = root.set_skip_taskbar(false) {
+                    eprintln!("[popup] could not add {label} to the Explorer taskbar: {error}");
+                    let _ = window.close();
+                    close_underlay(&app_handle, &label);
+                    let _ = root.close();
+                    return NewWindowResponse::Deny;
+                }
+                #[cfg(not(target_os = "windows"))]
+                if let Err(error) = window.set_skip_taskbar(false) {
+                    eprintln!("[popup] could not add {label} to the taskbar: {error}");
+                    let _ = window.close();
+                    close_underlay(&app_handle, &label);
+                    let _ = root.close();
+                    return NewWindowResponse::Deny;
+                }
+                #[cfg(target_os = "windows")]
+                if let Err(error) = root.show() {
+                    eprintln!("[popup] could not show taskbar root for {label}: {error}");
                     let _ = window.close();
                     close_underlay(&app_handle, &label);
                     let _ = root.close();
@@ -155,13 +178,6 @@ pub(super) fn popup_window_handler(
                     let _ = root.close();
                     return NewWindowResponse::Deny;
                 }
-                if let Err(error) = window.set_skip_taskbar(false) {
-                    eprintln!("[popup] could not add {label} to the Explorer taskbar: {error}");
-                    let _ = window.close();
-                    close_underlay(&app_handle, &label);
-                    let _ = root.close();
-                    return NewWindowResponse::Deny;
-                }
                 if let Err(error) = window.set_focus() {
                     eprintln!("[popup] could not focus {label}: {error}");
                     let _ = window.close();
@@ -169,12 +185,37 @@ pub(super) fn popup_window_handler(
                     let _ = root.close();
                     return NewWindowResponse::Deny;
                 }
+                if let Some(icon) = fallback_icon.as_ref() {
+                    let icons = app_handle.state::<ProgramWindowIcons>();
+                    match icons.0.lock() {
+                        Ok(mut icons) => {
+                            icons.insert(label.clone(), icon.clone());
+                        }
+                        Err(error) => {
+                            eprintln!("[popup] could not store the icon for {label}: {error}");
+                            let _ = window.close();
+                            close_underlay(&app_handle, &label);
+                            let _ = root.close();
+                            return NewWindowResponse::Deny;
+                        }
+                    }
+                }
 
                 let event_app = app_handle.clone();
                 let window_label = label.clone();
                 let root_label_for_event = popup_root_label.clone();
                 window.on_window_event(move |event| match event {
                     WindowEvent::Destroyed => {
+                        if let Some(icons) = event_app.try_state::<ProgramWindowIcons>() {
+                            if let Ok(mut icons) = icons.0.lock() {
+                                icons.remove(&window_label);
+                            }
+                        }
+                        if let Some(bounds) = event_app.try_state::<ProgramWindowRestoreBounds>() {
+                            if let Ok(mut bounds) = bounds.0.lock() {
+                                bounds.remove(&window_label);
+                            }
+                        }
                         close_decoration(&event_app, &window_label);
                         close_underlay(&event_app, &window_label);
                         if let Some(root_win) = event_app.get_webview_window(&root_label_for_event)
