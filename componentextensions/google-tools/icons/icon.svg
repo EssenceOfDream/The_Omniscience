@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Google tools</title>
+  <rect x="4" y="4" width="56" height="56" rx="16" fill="#f3f5f8"/>
+  <path d="M48 32a16 16 0 1 1-4-10" fill="none" stroke="#4285f4" stroke-linecap="round" stroke-width="7"/>
+  <path d="M44 22a16 16 0 0 0-23-3" fill="none" stroke="#ea4335" stroke-linecap="round" stroke-width="7"/>
+  <path d="M21 19a16 16 0 0 0-1 24" fill="none" stroke="#fbbc05" stroke-linecap="round" stroke-width="7"/>
+  <path d="M20 43a16 16 0 0 0 28-11H34" fill="none" stroke="#34a853" stroke-linecap="round" stroke-width="7"/>
+</svg>

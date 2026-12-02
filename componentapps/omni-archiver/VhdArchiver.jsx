@@ -77,6 +77,20 @@ export default function VhdArchiver() {
     }
   };
 
+  const handleDroppedPaths = (paths) => {
+    if (paths.length === 1 && /\.(?:vhd|zip\.001(?:\.txt)?)$/i.test(paths[0])) {
+      handleFileDrop(paths[0]);
+      return;
+    }
+
+    setError('');
+    setMode('pack');
+    setRawPaths((previous) => Array.from(new Set([...previous, ...paths])));
+    if (!baseName && paths.length) {
+      setBaseName(paths[0].split(/[\\/]/).pop().replace(/\.[^.]+$/, ''));
+    }
+  };
+
   const selectFiles = async (multiple, forUnpack = false) => {
     setError('');
     try {
@@ -101,13 +115,7 @@ export default function VhdArchiver() {
 
   useEffect(() => api.onFilesDropped((paths) => {
     if (!Array.isArray(paths) || paths.length === 0) return;
-    if (paths.length === 1) {
-      handleFileDrop(paths[0]);
-      return;
-    }
-    setMode('pack');
-    setRawPaths((previous) => Array.from(new Set([...previous, ...paths])));
-    if (!baseName) setBaseName(paths[0].split(/[\\/]/).pop().replace(/\.[^.]+$/, ''));
+    handleDroppedPaths(paths);
   }), [api, baseName]);
 
   const onDrop = (e) => {
@@ -117,15 +125,7 @@ export default function VhdArchiver() {
       .map((f) => api.getPathForFile(f))
       .filter(Boolean);
       
-    if (paths.length > 0) {
-      if (paths.length === 1) {
-        handleFileDrop(paths[0]);
-      } else {
-        setMode('pack');
-        setRawPaths((prev) => Array.from(new Set([...prev, ...paths])));
-        if (!baseName) setBaseName(paths[0].split(/[\\/]/).pop().replace(/\.[^.]+$/, ''));
-      }
-    }
+    if (paths.length > 0) handleDroppedPaths(paths);
   };
 
   // --- Действия ---

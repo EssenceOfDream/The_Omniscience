@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Lifting restrictions</title>
+  <rect x="4" y="4" width="56" height="56" rx="16" fill="#ad751b"/>
+  <rect x="16" y="29" width="32" height="23" rx="5" fill="#fff"/>
+  <path d="M22 29v-7a10 10 0 0 1 18-6M41 12v8h-8" fill="none" stroke="#ffe6aa" stroke-linecap="round" stroke-linejoin="round" stroke-width="4"/>
+  <circle cx="32" cy="39" r="3" fill="#ad751b"/>
+  <path d="M32 42v4" stroke="#ad751b" stroke-linecap="round" stroke-width="3"/>
+</svg>

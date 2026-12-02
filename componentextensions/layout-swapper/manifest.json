@@ -2,6 +2,7 @@
   "manifest_version": 3,
   "name": "UnderRave: Смена раскладки",
   "version": "1.0.0",
+  "icons": { "128": "icons/icon.svg" },
   "description": "Преобразование выделенного текста между русской и английской раскладками.",
   "permissions": ["storage", "tabs", "contextMenus"],
   "host_permissions": ["<all_urls>"],

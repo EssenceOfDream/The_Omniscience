@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Apps list</title>
+  <rect x="4" y="4" width="56" height="56" rx="16" fill="#4654d7"/>
+  <g fill="#fff">
+    <rect x="15" y="16" width="6" height="6" rx="2"/>
+    <rect x="15" y="29" width="6" height="6" rx="2"/>
+    <rect x="15" y="42" width="6" height="6" rx="2"/>
+  </g>
+  <g fill="none" stroke="#fff" stroke-linecap="round" stroke-width="4">
+    <path d="M28 19h21M28 32h21M28 45h21"/>
+  </g>
+</svg>

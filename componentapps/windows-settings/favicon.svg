@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Windows settings</title>
+  <rect x="4" y="4" width="56" height="56" rx="16" fill="#2453a2"/>
+  <path d="m14 19 16-3v14H14zM34 15l16-3v18H34zM14 34h16v14l-16-3zM34 34h16v18l-16-3z" fill="#fff"/>
+</svg>

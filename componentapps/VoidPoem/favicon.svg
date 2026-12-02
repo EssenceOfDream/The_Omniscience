@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>VoidPoem</title>
+  <rect x="4" y="4" width="56" height="56" rx="16" fill="#483d69"/>
+  <path d="M18 16h27l5 5v27H18z" fill="none" stroke="#fff" stroke-linejoin="round" stroke-width="3"/>
+  <path d="M25 28h17M25 35h13M25 42h9" fill="none" stroke="#d4c7ff" stroke-linecap="round" stroke-width="3"/>
+  <path d="m40 17-9 22 8-6 7-14z" fill="#f3d87c"/>
+</svg>

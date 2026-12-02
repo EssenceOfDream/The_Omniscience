@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Layout swapper</title>
+  <rect x="4" y="4" width="56" height="56" rx="16" fill="#3869b5"/>
+  <rect x="14" y="15" width="24" height="32" rx="3" fill="none" stroke="#fff" stroke-width="3"/>
+  <rect x="40" y="20" width="10" height="22" rx="2" fill="#b9d7ff"/>
+  <path d="M20 25h12M20 32h12M20 39h8M37 18l4-4 4 4M45 44l-4 4-4-4" fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round" stroke-width="3"/>
+</svg>

@@ -2,6 +2,7 @@
   "manifest_version": 3,
   "name": "UnderRave: Ограничения видео",
   "version": "1.0.0",
+  "icons": { "128": "icons/icon.svg" },
   "description": "Настройки доступных атрибутов и элементов управления видео.",
   "permissions": ["storage"],
   "host_permissions": ["<all_urls>"],

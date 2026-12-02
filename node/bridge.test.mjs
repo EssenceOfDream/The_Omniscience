@@ -892,6 +892,23 @@ test('adapts NetworkManager Wi-Fi requests and reports unsupported Bluetooth exp
   assert.match(bluetooth.error, /Bluetooth/);
 });
 
+test('leaves Windows hotspot control to the Rust host', async () => {
+  for (const channel of ['wifi:start-hotspot', 'wifi:stop-hotspot']) {
+    await assert.rejects(
+      handleRequest({
+        method: 'componentapp-ipc',
+        payload: {
+          appId: 'NetworkManager',
+          channel,
+          args: [],
+          windowId: 'component-network-test',
+        },
+      }, { projectRoot: process.cwd() }),
+      /Unsupported NetworkManager channel/,
+    );
+  }
+});
+
 test('does not expose power actions through the Node componentapp fallback', async () => {
   await assert.rejects(handleRequest({
     method: 'componentapp-ipc',
@@ -937,29 +954,24 @@ test('starts and stops a Min WebSocket relay for an individual component window'
   }
 });
 
-test('provides archiver enumeration and safely removes output-path probes', async () => {
-  const root = await mkdtemp(path.join(os.tmpdir(), 'omni-archiver-ipc-'));
-  const sourcePath = path.join(root, 'sample.txt');
-  const outputPath = path.join(root, 'output');
-  try {
-    await writeFile(sourcePath, 'archive input');
-    const context = { projectRoot: process.cwd() };
-    const request = (channel, args = []) => handleRequest({
-      method: 'componentapp-ipc',
-      payload: { appId: 'omni-archiver', channel, args, windowId: 'component-archiver-test' },
-    }, context);
-
-    const listing = await request('enumerate', [[sourcePath]]);
-    assert.equal(listing.ok, true);
-    assert.deepEqual(listing.files.map(({ source, size }) => ({ source, size })), [
-      { source: sourcePath, size: Buffer.byteLength('archive input') },
-    ]);
-
-    const resolved = await request('resolve-output-path', [outputPath]);
-    assert.deepEqual(resolved, { ok: true, path: outputPath });
-    assert.deepEqual(await (await import('node:fs/promises')).readdir(outputPath), []);
-  } finally {
-    await rm(root, { recursive: true, force: true });
+test('leaves archiver file helpers to the Rust host', async () => {
+  for (const channel of [
+    'omni-archiver:resolve-output-path',
+    'omni-archiver:save-text-to-temp',
+    'omni-archiver:enumerate',
+  ]) {
+    await assert.rejects(
+      handleRequest({
+        method: 'componentapp-ipc',
+        payload: {
+          appId: 'omni-archiver',
+          channel,
+          args: [],
+          windowId: 'component-archiver-test',
+        },
+      }, { projectRoot: process.cwd() }),
+      /Unsupported Omni Archiver channel/,
+    );
   }
 });
 
@@ -1016,72 +1028,6 @@ test('browser webapp redirects to Google', async () => {
     'utf8',
   );
   assert.match(redirectPage, /window\.location\.href\s*=\s*['"]https:\/\/www\.google\.com['"]/);
-});
-
-test('copies, cuts, and pastes desktop files without overwriting existing entries', async () => {
-  const root = await mkdtemp(path.join(os.tmpdir(), 'omni-desktop-clipboard-'));
-  const source = path.join(root, 'source');
-  const destination = path.join(root, 'destination');
-  try {
-    await mkdir(source);
-    await mkdir(destination);
-    await writeFile(path.join(source, 'sample.txt'), 'copied');
-    const sourcePath = path.join(source, 'sample.txt');
-
-    await handleRequest({ method: 'copy-files', payload: { paths: [sourcePath] } }, root);
-    const copied = await handleRequest({
-      method: 'paste-files',
-      payload: { dir: destination },
-    }, root);
-    assert.equal(copied.success, true);
-    assert.equal(await readFile(path.join(destination, 'sample.txt'), 'utf8'), 'copied');
-
-    await handleRequest({ method: 'cut-files', payload: { paths: [sourcePath] } }, root);
-    assert.deepEqual(await handleRequest({ method: 'get-cut-paths' }, root), [sourcePath]);
-    const moved = await handleRequest({
-      method: 'paste-files',
-      payload: { dir: destination },
-    }, root);
-    assert.equal(moved.success, false);
-    assert.equal(moved.results[0].success, false);
-    assert.equal(await readFile(sourcePath, 'utf8'), 'copied');
-
-    await handleRequest({ method: 'clear-cut' }, root);
-    assert.deepEqual(await handleRequest({ method: 'get-cut-paths' }, root), []);
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
-
-test('pastes from a Rust-provided Windows file clipboard snapshot', async () => {
-  const root = await mkdtemp(path.join(os.tmpdir(), 'omni-desktop-os-clipboard-'));
-  const source = path.join(root, 'source.txt');
-  const destination = path.join(root, 'destination');
-  const context = {
-    platform: 'win32',
-    projectRoot: root,
-    nativeWindowHost: {
-      async request() {
-        throw new Error('Windows clipboard access must be handled by Rust');
-      },
-    },
-  };
-  try {
-    await writeFile(source, 'clipboard');
-    await mkdir(destination);
-    const result = await handleRequest({
-      method: 'paste-files-with-clipboard',
-      payload: {
-        dir: destination,
-        clipboard: { paths: [source], isCut: true },
-      },
-    }, context);
-    assert.equal(result.success, true);
-    assert.equal(await readFile(path.join(destination, 'source.txt'), 'utf8'), 'clipboard');
-    assert.deepEqual(result.cutPaths, []);
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
 });
 
 test('reports the Node runtime through the sidecar health request', async () => {
@@ -1161,6 +1107,14 @@ test('does not expose filesystem methods now handled by the Rust host', async ()
     'reveal-path',
     'write-dropped-files',
     'drop-paths',
+    'copy-files',
+    'cut-files',
+    'paste-files',
+    'get-cut-paths',
+    'clear-cut',
+    'paste-files-with-clipboard',
+    'validate-paste-destination',
+    'validate-file-clipboard-paths',
     'open-windows-settings-category',
   ]) {
     await assert.rejects(

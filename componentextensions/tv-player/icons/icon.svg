@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>TV player</title>
+  <rect x="4" y="4" width="56" height="56" rx="16" fill="#49315f"/>
+  <rect x="12" y="18" width="40" height="29" rx="5" fill="none" stroke="#fff" stroke-width="4"/>
+  <path d="m28 25 12 7-12 7z" fill="#d9b8ff"/>
+  <path d="M24 53h16M32 47v6" stroke="#fff" stroke-linecap="round" stroke-width="3"/>
+</svg>

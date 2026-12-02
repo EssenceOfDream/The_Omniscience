@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Window settings</title>
+  <rect x="4" y="4" width="56" height="56" rx="16" fill="#2e6480"/>
+  <rect x="12" y="14" width="40" height="36" rx="5" fill="none" stroke="#fff" stroke-width="4"/>
+  <path d="M13 25h38" stroke="#fff" stroke-width="3"/>
+  <circle cx="38" cy="38" r="8" fill="#2e6480" stroke="#b8edf4" stroke-width="3"/>
+  <path d="M38 26v4M38 46v4M26 38h4M46 38h4M30 30l3 3M43 43l3 3M46 30l-3 3M33 43l-3 3" stroke="#b8edf4" stroke-linecap="round" stroke-width="3"/>
+</svg>

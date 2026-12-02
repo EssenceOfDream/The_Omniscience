@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Top bar panel</title>
+  <rect x="4" y="4" width="56" height="56" rx="16" fill="#223b59"/>
+  <rect x="12" y="17" width="40" height="30" rx="5" fill="none" stroke="#fff" stroke-width="4"/>
+  <path d="M13 27h38" stroke="#fff" stroke-width="4"/>
+  <circle cx="19" cy="22" r="2" fill="#7ce0cb"/>
+  <circle cx="26" cy="22" r="2" fill="#ffd166"/>
+  <path d="M20 36h12M37 36h7" stroke="#b6d6f7" stroke-linecap="round" stroke-width="3"/>
+</svg>

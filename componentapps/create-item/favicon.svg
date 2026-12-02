@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Create item</title>
+  <rect x="4" y="4" width="56" height="56" rx="16" fill="#168564"/>
+  <path d="M18 14h18l10 10v25H18z" fill="none" stroke="#fff" stroke-linejoin="round" stroke-width="4"/>
+  <path d="M36 15v11h10M27 37h18M36 28v18" fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round" stroke-width="4"/>
+</svg>

@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Omni Theme</title>
+  <rect x="4" y="4" width="56" height="56" rx="16" fill="#24334d"/>
+  <path d="M32 13a19 19 0 1 0 19 19H32z" fill="#54d6c6"/>
+  <path d="M36 13v15h15A19 19 0 0 0 36 13z" fill="#f3bd55"/>
+  <path d="M32 13v15H17A19 19 0 0 1 32 13z" fill="#7fa7ff"/>
+</svg>

@@ -8,7 +8,7 @@ pub(crate) fn component_app_init_script(
     theme_settings: &Value,
     is_windows_settings: bool,
 ) -> Result<String, String> {
-    let app_id = serde_json::to_string(app_id)
+    let app_id_json = serde_json::to_string(app_id)
         .map_err(|error| format!("Could not encode componentapp id: {error}"))?;
     let params = serde_json::to_string(params)
         .map_err(|error| format!("Could not encode componentapp parameters: {error}"))?;
@@ -188,7 +188,7 @@ pub(crate) fn component_app_init_script(
     } else {
         ""
     };
-    let componentapp_api = match app_id.as_str() {
+    let componentapp_api = match app_id {
         "NetworkManager" => {
             r#"
   const bluetoothListeners = new Map();
@@ -339,10 +339,30 @@ pub(crate) fn component_app_init_script(
         _ => "",
     };
     let component_script = script
-        .replace("__OMNI_APP_ID__", &app_id)
+        .replace("__OMNI_APP_ID__", &app_id_json)
         .replace("__OMNI_PARAMS__", &params)
         .replace("__OMNI_PLATFORM__", platform)
         .replace("__OMNI_WINDOWS_SETTINGS_API__", windows_settings_api)
         .replace("__OMNI_COMPONENTAPP_API__", componentapp_api);
     Ok(format!("{theme_script}\n{component_script}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::component_app_init_script;
+    use serde_json::{Value, json};
+
+    #[test]
+    fn archiver_api_is_injected_for_raw_componentapp_id() {
+        let script =
+            component_app_init_script("omni-archiver", &Value::Null, &json!({}), false).unwrap();
+
+        assert!(script.contains("window.electron_omniArchiver_API = {"));
+        assert!(
+            script.contains(
+                "enumerate: (paths) => componentInvoke(\"omni-archiver:enumerate\", paths)"
+            )
+        );
+        assert!(script.contains("appId: \"omni-archiver\""));
+    }
 }

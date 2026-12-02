@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Omni Archiver</title>
+  <rect x="4" y="4" width="56" height="56" rx="16" fill="#be5b23"/>
+  <path d="M14 20h36v9H14zM17 29v20h30V29" fill="none" stroke="#fff" stroke-linejoin="round" stroke-width="4"/>
+  <path d="M27 20v9M37 20v9M27 37h10v7H27z" fill="none" stroke="#ffe0bf" stroke-linejoin="round" stroke-width="4"/>
+</svg>

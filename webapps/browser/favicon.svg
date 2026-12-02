@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Browser</title>
+  <rect x="4" y="4" width="56" height="56" rx="16" fill="#207565"/>
+  <circle cx="32" cy="32" r="19" fill="none" stroke="#fff" stroke-width="4"/>
+  <path d="M13 29h38M18 19l10 10M46 19 36 29M24 49l5-12h6l5 12" fill="none" stroke="#c2f5df" stroke-linecap="round" stroke-linejoin="round" stroke-width="3"/>
+</svg>

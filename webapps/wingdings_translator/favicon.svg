@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Wingdings translator</title>
+  <rect x="4" y="4" width="56" height="56" rx="16" fill="#be8e17"/>
+  <path d="m17 43 9-24 9 24M20 36h12M38 27h12M46 22l5 5-5 5M50 39H38M42 34l-5 5 5 5" fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round" stroke-width="3.5"/>
+</svg>

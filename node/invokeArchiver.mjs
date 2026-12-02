@@ -1,40 +1,21 @@
 import os from 'node:os';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
-import { mkdir, writeFile } from 'node:fs/promises';
-import { enumeratePaths } from '../componentapps/omni-archiver/enumerate.js';
+import { mkdir } from 'node:fs/promises';
 import { readClipboard } from '../componentapps/omni-archiver/clipboard.js';
 import { runPipeline } from '../componentapps/omni-archiver/pipeline.js';
 import {
   extractFilesFromVhd,
   extractVhdFromFragments,
 } from '../componentapps/omni-archiver/unpack.js';
-import resolveArchiverOutputPath from './resolveArchiverOutputPath.mjs';
 import startArchiverJob from './startArchiverJob.mjs';
 import { state } from './state.mjs';
 
 export default async function (instanceId, channel, args) {
-  if (channel === 'resolve-output-path') return resolveArchiverOutputPath(args[0]);
   if (channel === 'read-clipboard') {
     const tempDir = path.join(os.tmpdir(), `omni-archiver-${process.pid}`);
     await mkdir(tempDir, { recursive: true });
     try {
       return { ok: true, data: await readClipboard(tempDir) };
-    } catch (error) {
-      return { ok: false, error: error instanceof Error ? error.message : String(error) };
-    }
-  }
-  if (channel === 'save-text-to-temp') {
-    if (typeof args[0] !== 'string') return { ok: false, error: 'Ожидался текст' };
-    const tempDir = path.join(os.tmpdir(), `omni-archiver-${process.pid}`);
-    await mkdir(tempDir, { recursive: true });
-    const filePath = path.join(tempDir, `clip-${randomUUID()}.txt`);
-    await writeFile(filePath, args[0], 'utf8');
-    return { ok: true, path: filePath };
-  }
-  if (channel === 'enumerate') {
-    try {
-      return { ok: true, ...(await enumeratePaths(args[0])) };
     } catch (error) {
       return { ok: false, error: error instanceof Error ? error.message : String(error) };
     }

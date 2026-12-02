@@ -2,6 +2,7 @@
   "manifest_version": 3,
   "name": "UnderRave: NYX",
   "version": "1.0.0",
+  "icons": { "128": "icons/icon.svg" },
   "description": "Улучшения интерфейса nyx-app.ru.",
   "host_permissions": ["*://nyx-app.ru/*", "*://*.nyx-app.ru/*"],
   "action": { "default_popup": "index.html" },
