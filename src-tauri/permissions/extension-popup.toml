@@ -14,8 +14,6 @@ commands.allow = [
   "extension_tabs_send_message",
   "extension_scripting_execute",
   "extension_scripting_insert_css",
-  "extension_context_menus_get",
   "extension_context_menus_create",
-  "extension_context_menus_remove",
-  "extension_context_menus_clicked"
+  "extension_context_menus_remove"
 ]

@@ -43,6 +43,7 @@ image = { version = "0.25.10", default-features = false, features = [
 ] }
 quick-xml = "0.42"
 png = "0.18"
+webview2-com = "0.39.1"
 windows = { version = "0.62.2", features = [
   "ApplicationModel",
   "ApplicationModel_Core",

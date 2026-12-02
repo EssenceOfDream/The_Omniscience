@@ -5,11 +5,14 @@ use std::{
 };
 
 use serde_json::{Map, Value, json};
-use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
+use tauri::{AppHandle, Manager, State, WebviewWindow};
 
 use crate::state::ThemeSettingsState;
 
-use super::{ExtensionApiToken, validate_extension_storage_window};
+use super::{
+    ExtensionApiToken, ExtensionRuntime, emit_extension_webview_event, extension_injects_into_url,
+    extension_target_for_webview, validate_extension_storage_window,
+};
 
 fn validate_api_token(token: &str, expected: &ExtensionApiToken) -> Result<(), String> {
     if token == expected.0 {
@@ -331,7 +334,23 @@ pub(crate) async fn extension_storage_set(
         "keys": changed_keys,
     });
     for (label, webview) in app.webview_windows() {
-        if let Err(error) = webview.emit("extension-storage-changed", payload.clone()) {
+        if extension_target_for_webview(&label) == "webapps" {
+            let is_injected = app
+                .try_state::<ExtensionRuntime>()
+                .and_then(|runtime| {
+                    webview
+                        .url()
+                        .ok()
+                        .map(|url| extension_injects_into_url(&runtime, &extension_id, &url))
+                })
+                .unwrap_or(false);
+            if !is_injected {
+                continue;
+            }
+        }
+        if let Err(error) =
+            emit_extension_webview_event(&webview, "extension-storage-changed", &payload)
+        {
             eprintln!(
                 "[extensions] could not notify webview {label} about storage changes: {error}"
             );

@@ -30,8 +30,7 @@ use crate::{
     extensions::{
         EXTENSION_INIT_SCRIPT, ExtensionApiToken, ExtensionRuntime,
         build_extension_initialization_script, extension_background_window_label,
-        extension_context_menus_clicked, extension_context_menus_create,
-        extension_context_menus_get, extension_context_menus_remove, extension_runtime_connect,
+        extension_context_menus_create, extension_context_menus_remove, extension_runtime_connect,
         extension_runtime_disconnect, extension_runtime_port_message,
         extension_runtime_respond_message, extension_runtime_send_message,
         extension_scripting_execute, extension_scripting_insert_css, extension_storage_get,
@@ -102,6 +101,14 @@ pub fn run() {
                 .map_err(|_| {
                 std::io::Error::other("Chromium extensions were already initialized")
             })?;
+            let theme_settings = if has_omni_theme {
+                let stored_settings = read_extension_storage_for_app(app.handle(), "omni-theme")
+                    .map_err(std::io::Error::other)?;
+                normalize_theme_settings(&stored_settings).map_err(std::io::Error::other)?
+            } else {
+                default_theme_settings()
+            };
+            app.manage(ThemeSettingsState(std::sync::Mutex::new(theme_settings)));
             if let Some(extensions) = extension_data.as_array() {
                 for extension in extensions {
                     let Some(id) = extension.get("id").and_then(serde_json::Value::as_str) else {
@@ -170,14 +177,6 @@ pub fn run() {
             app.manage(DesktopContextMenuState(std::sync::Mutex::new(
                 serde_json::Value::Null,
             )));
-            let theme_settings = if has_omni_theme {
-                let stored_settings = read_extension_storage_for_app(app.handle(), "omni-theme")
-                    .map_err(std::io::Error::other)?;
-                normalize_theme_settings(&stored_settings).map_err(std::io::Error::other)?
-            } else {
-                default_theme_settings()
-            };
-            app.manage(ThemeSettingsState(std::sync::Mutex::new(theme_settings)));
             app.manage(ControlsCrossMode(std::sync::Mutex::new(false)));
             let geometry = configure_workspace_windows(app).map_err(std::io::Error::other)?;
             app.manage(geometry);
@@ -292,10 +291,8 @@ pub fn run() {
             extension_tabs_send_message,
             extension_scripting_execute,
             extension_scripting_insert_css,
-            extension_context_menus_get,
             extension_context_menus_create,
             extension_context_menus_remove,
-            extension_context_menus_clicked,
             set_controls_cross_mode,
             start_file_drag,
             get_file_icons,

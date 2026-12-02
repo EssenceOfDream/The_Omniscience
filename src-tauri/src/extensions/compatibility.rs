@@ -8,6 +8,7 @@ use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 
 use super::{
     ExtensionApiToken, ExtensionContextMenus, ExtensionPorts, ExtensionRuntime,
+    dispatch_extension_webview_event, emit_extension_webview_event,
     extension_background_window_label,
 };
 
@@ -29,7 +30,7 @@ fn extension_exists(runtime: &ExtensionRuntime, extension_id: &str) -> bool {
     })
 }
 
-fn extension_has_permission(
+pub(crate) fn extension_has_permission(
     runtime: &ExtensionRuntime,
     extension_id: &str,
     permission: &str,
@@ -84,7 +85,34 @@ fn glob_matches(pattern: &str, value: &str) -> bool {
     pattern.ends_with('*') || remaining.is_empty()
 }
 
-fn extension_has_host_permission(
+pub(crate) fn extension_url_matches_pattern(pattern: &str, url: &tauri::Url) -> bool {
+    if pattern == "<all_urls>" {
+        return matches!(url.scheme(), "http" | "https" | "file" | "ftp");
+    }
+    let Some((scheme_pattern, rest)) = pattern.split_once("://") else {
+        return false;
+    };
+    let Some((host_pattern, path_pattern)) = rest.split_once('/') else {
+        return false;
+    };
+    let scheme_matches = scheme_pattern == "*" && matches!(url.scheme(), "http" | "https")
+        || scheme_pattern == url.scheme();
+    if !scheme_matches {
+        return false;
+    }
+    let hostname = url.host_str().unwrap_or_default().to_ascii_lowercase();
+    let host_pattern = host_pattern.to_ascii_lowercase();
+    let host_matches = if host_pattern == "*" {
+        true
+    } else if let Some(suffix) = host_pattern.strip_prefix("*.") {
+        hostname == suffix || hostname.ends_with(&format!(".{suffix}"))
+    } else {
+        hostname == host_pattern
+    };
+    host_matches && glob_matches(&format!("/{path_pattern}"), url.path())
+}
+
+pub(crate) fn extension_has_host_permission(
     runtime: &ExtensionRuntime,
     extension_id: &str,
     url: &tauri::Url,
@@ -100,33 +128,10 @@ fn extension_has_host_permission(
         .get("hostPermissions")
         .and_then(Value::as_array)
         .is_some_and(|patterns| {
-            patterns.iter().filter_map(Value::as_str).any(|pattern| {
-                if pattern == "<all_urls>" {
-                    return matches!(url.scheme(), "http" | "https" | "file" | "ftp");
-                }
-                let Some((scheme_pattern, rest)) = pattern.split_once("://") else {
-                    return false;
-                };
-                let Some((host_pattern, path_pattern)) = rest.split_once('/') else {
-                    return false;
-                };
-                let scheme_matches = scheme_pattern == "*"
-                    && matches!(url.scheme(), "http" | "https")
-                    || scheme_pattern == url.scheme();
-                if !scheme_matches {
-                    return false;
-                }
-                let hostname = url.host_str().unwrap_or_default().to_ascii_lowercase();
-                let host_pattern = host_pattern.to_ascii_lowercase();
-                let host_matches = if host_pattern == "*" {
-                    true
-                } else if let Some(suffix) = host_pattern.strip_prefix("*.") {
-                    hostname == suffix || hostname.ends_with(&format!(".{suffix}"))
-                } else {
-                    hostname == host_pattern
-                };
-                host_matches && glob_matches(&format!("/{path_pattern}"), url.path())
-            })
+            patterns
+                .iter()
+                .filter_map(Value::as_str)
+                .any(|pattern| extension_url_matches_pattern(pattern, url))
         })
 }
 
@@ -213,10 +218,10 @@ pub(crate) async fn extension_runtime_respond_message(
     if !target.label().starts_with("program-") {
         return Err("Extension message responses can only target program windows".to_string());
     }
-    app.emit_to(
-        &response_to,
+    emit_extension_webview_event(
+        &target,
         "extension-runtime-message-response",
-        json!({
+        &json!({
             "extensionId": extension_id,
             "messageId": message_id,
             "response": response,
@@ -314,10 +319,10 @@ pub(crate) async fn extension_tabs_send_message(
         .url()
         .map_err(|error| format!("Could not read extension tab URL: {error}"))?;
     require_host_permission(&runtime, &extension_id, &target_url)?;
-    app.emit_to(
-        &label,
+    emit_extension_webview_event(
+        &target,
         "extension-tab-message",
-        json!({
+        &json!({
             "extensionId": extension_id,
             "message": message,
             "messageId": message_id,
@@ -391,25 +396,7 @@ pub(crate) async fn extension_scripting_insert_css(
 }
 
 #[tauri::command]
-pub(crate) async fn extension_context_menus_get(
-    token: State<'_, ExtensionApiToken>,
-    runtime: State<'_, ExtensionRuntime>,
-    menus: State<'_, ExtensionContextMenus>,
-    extension_id: String,
-    api_token: String,
-) -> Result<Vec<Value>, String> {
-    validate_api_token(&api_token, &token)?;
-    require_extension_permission(&runtime, &extension_id, "contextMenus")?;
-    let menus = menus
-        .0
-        .lock()
-        .map_err(|_| "Extension context menu state is unavailable".to_string())?;
-    Ok(menus.get(&extension_id).cloned().unwrap_or_default())
-}
-
-#[tauri::command]
 pub(crate) async fn extension_context_menus_create(
-    app: AppHandle,
     token: State<'_, ExtensionApiToken>,
     runtime: State<'_, ExtensionRuntime>,
     menus: State<'_, ExtensionContextMenus>,
@@ -439,16 +426,11 @@ pub(crate) async fn extension_context_menus_create(
     } else {
         items.push(item);
     }
-    app.emit(
-        "extension-context-menus-changed",
-        json!({ "extensionId": extension_id }),
-    )
-    .map_err(|error| format!("Could not update extension context menus: {error}"))
+    Ok(())
 }
 
 #[tauri::command]
 pub(crate) async fn extension_context_menus_remove(
-    app: AppHandle,
     token: State<'_, ExtensionApiToken>,
     runtime: State<'_, ExtensionRuntime>,
     menus: State<'_, ExtensionContextMenus>,
@@ -465,31 +447,24 @@ pub(crate) async fn extension_context_menus_remove(
     if let Some(items) = menus.get_mut(&extension_id) {
         items.retain(|item| item.get("id").and_then(Value::as_str) != Some(item_id.as_str()));
     }
-    app.emit(
-        "extension-context-menus-changed",
-        json!({ "extensionId": extension_id }),
-    )
-    .map_err(|error| format!("Could not update extension context menus: {error}"))
+    Ok(())
 }
 
-#[tauri::command]
-pub(crate) async fn extension_context_menus_clicked(
-    app: AppHandle,
-    window: WebviewWindow,
-    token: State<'_, ExtensionApiToken>,
-    runtime: State<'_, ExtensionRuntime>,
-    extension_id: String,
+pub(crate) fn dispatch_context_menu_click(
+    app: &AppHandle,
+    window_label: &str,
+    extension_id: &str,
     info: Value,
-    api_token: String,
 ) -> Result<(), String> {
-    validate_api_token(&api_token, &token)?;
-    require_extension_permission(&runtime, &extension_id, "contextMenus")?;
-    let background = extension_background_window_label(&extension_id);
-    let tab = numeric_tab_id(window.label()).map(|id| json!({ "id": id }));
-    app.emit_to(
-        &background,
+    let background = extension_background_window_label(extension_id);
+    let tab = numeric_tab_id(window_label).map(|id| json!({ "id": id }));
+    let background_window = app
+        .get_webview_window(&background)
+        .ok_or_else(|| format!("Extension background {extension_id} is unavailable"))?;
+    dispatch_extension_webview_event(
+        &background_window,
         "extension-context-menu-clicked",
-        json!({ "extensionId": extension_id, "info": info, "tab": tab }),
+        &json!({ "extensionId": extension_id, "info": info, "tab": tab }),
     )
     .map_err(|error| format!("Could not dispatch extension context menu click: {error}"))
 }
@@ -585,7 +560,10 @@ pub(crate) async fn extension_runtime_port_message(
             }
         }
     } else {
-        app.emit_to(&sender, "extension-runtime-port-message", event)
+        let target = app
+            .get_webview_window(&sender)
+            .ok_or_else(|| "Extension port sender is no longer available".to_string())?;
+        emit_extension_webview_event(&target, "extension-runtime-port-message", &event)
             .map_err(|error| format!("Could not route extension port message: {error}"))?;
     }
     Ok(())
@@ -610,7 +588,10 @@ pub(crate) async fn extension_runtime_disconnect(
         .remove(&key);
     let event = json!({ "extensionId": extension_id, "portId": port_id });
     if let Some(sender) = sender {
-        let _ = app.emit_to(&sender, "extension-runtime-port-disconnect", event.clone());
+        if let Some(target) = app.get_webview_window(&sender) {
+            let _ =
+                emit_extension_webview_event(&target, "extension-runtime-port-disconnect", &event);
+        }
     }
     for (label, webview) in app.webview_windows() {
         if label == extension_background_window_label(&extension_id)

@@ -143,6 +143,15 @@
     return false;
   }
 
+  function hasStyleDeclaration(el) {
+    const style = el?.style;
+    return style
+      && typeof style.getPropertyValue === 'function'
+      && typeof style.getPropertyPriority === 'function'
+      && typeof style.setProperty === 'function'
+      && typeof style.removeProperty === 'function';
+  }
+
   function isFragileElement(el, cs) {
     if (el.namespaceURI && el.namespaceURI !== 'http://www.w3.org/1999/xhtml') return true;
     const bgClip = cs.webkitBackgroundClip || cs.backgroundClip;
@@ -252,6 +261,7 @@
   /* ================================================================== */
 
   function removeOurInlineOverrides(el) {
+    if (!hasStyleDeclaration(el)) return;
     const bg = el.style.getPropertyValue('background-color');
     if (bg && bg.indexOf('--TheOmniscience') !== -1) el.style.removeProperty('background-color');
     const bi = el.style.getPropertyValue('background-image');
@@ -300,7 +310,7 @@
 
   function processElement(el) {
     if (!settings.enabled || !el || processed.has(el)) return;
-    if (isIgnored(el)) return;
+    if (isIgnored(el) || !hasStyleDeclaration(el)) return;
     processed.add(el);
 
     const cs = readComputedColors(el);
@@ -367,7 +377,7 @@
   }
 
   function processTextColor(el, myColorHint) {
-    if (!settings.enabled || !el || textProcessed.has(el)) return;
+    if (!settings.enabled || !el || textProcessed.has(el) || !hasStyleDeclaration(el)) return;
     if (isIgnored(el)) return;
 
     const parent = el.parentElement;
@@ -399,7 +409,7 @@
   /* ================================================================== */
 
   function scheduleReprocess(el) {
-    if (isIgnored(el)) return;
+    if (isIgnored(el) || !hasStyleDeclaration(el)) return;
 
     let state = pendingReprocess.get(el);
 
@@ -525,6 +535,7 @@
     mutationObserver = null;
 
     document.querySelectorAll('*').forEach((el) => {
+      if (!hasStyleDeclaration(el)) return;
       removeOurInlineOverrides(el);
       for (let i = el.style.length - 1; i >= 0; i--) {
         const property = el.style[i];

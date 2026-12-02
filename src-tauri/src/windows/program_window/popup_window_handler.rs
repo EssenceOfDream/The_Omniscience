@@ -131,6 +131,18 @@ pub(super) fn popup_window_handler(
         match builder.build() {
             Ok(window) => {
                 #[cfg(target_os = "windows")]
+                if target == "webapps" {
+                    if let Err(error) =
+                        super::super::extension_context_menu::attach(&app_handle, &window)
+                    {
+                        eprintln!(
+                            "[extensions] could not initialize native context menu for {label}: \
+                             {error}"
+                        );
+                    }
+                }
+
+                #[cfg(target_os = "windows")]
                 if let Err(error) = program_taskbar::configure_program_window_taskbar(
                     &app_handle,
                     &root,

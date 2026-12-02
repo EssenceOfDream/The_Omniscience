@@ -4,17 +4,18 @@ use std::{
 };
 
 use serde_json::Value;
-use tauri::WebviewWindow;
+use tauri::{Emitter, WebviewWindow};
 
 mod compatibility;
 mod storage;
 pub(crate) use compatibility::{
-    extension_context_menus_clicked, extension_context_menus_create, extension_context_menus_get,
-    extension_context_menus_remove, extension_runtime_connect, extension_runtime_disconnect,
-    extension_runtime_port_message, extension_runtime_respond_message,
-    extension_runtime_send_message, extension_scripting_execute, extension_scripting_insert_css,
-    extension_tabs_create, extension_tabs_send_message, extension_tabs_update,
-    new_extension_context_menus, new_extension_ports,
+    dispatch_context_menu_click, extension_context_menus_create, extension_context_menus_remove,
+    extension_has_host_permission, extension_has_permission, extension_runtime_connect,
+    extension_runtime_disconnect, extension_runtime_port_message,
+    extension_runtime_respond_message, extension_runtime_send_message, extension_scripting_execute,
+    extension_scripting_insert_css, extension_tabs_create, extension_tabs_send_message,
+    extension_tabs_update, extension_url_matches_pattern, new_extension_context_menus,
+    new_extension_ports,
 };
 pub(crate) use storage::{
     extension_storage_get, extension_storage_set, read_extension_storage_for_app,
@@ -147,6 +148,70 @@ pub(crate) fn extension_target_for_webview(label: &str) -> &'static str {
     }
 }
 
+pub(crate) fn extension_injects_into_url(
+    runtime: &ExtensionRuntime,
+    extension_id: &str,
+    url: &tauri::Url,
+) -> bool {
+    let Some(extension) = runtime.0.as_array().and_then(|extensions| {
+        extensions
+            .iter()
+            .find(|extension| extension.get("id").and_then(Value::as_str) == Some(extension_id))
+    }) else {
+        return false;
+    };
+    if extension
+        .get("targets")
+        .and_then(|targets| targets.get("webapps"))
+        .and_then(Value::as_bool)
+        != Some(true)
+    {
+        return false;
+    }
+
+    ["preloads", "contentScripts"].into_iter().any(|field| {
+        extension
+            .get(field)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|entry| entry.get("matches").and_then(Value::as_array))
+            .flatten()
+            .filter_map(Value::as_str)
+            .any(|pattern| extension_url_matches_pattern(pattern, url))
+    })
+}
+
+pub(crate) fn emit_extension_webview_event(
+    window: &WebviewWindow,
+    event: &str,
+    payload: &Value,
+) -> Result<(), String> {
+    if extension_target_for_webview(window.label()) == "webapps" {
+        dispatch_extension_webview_event(window, event, payload)
+    } else {
+        window
+            .emit(event, payload)
+            .map_err(|error| format!("Could not emit extension event: {error}"))
+    }
+}
+
+pub(crate) fn dispatch_extension_webview_event(
+    window: &WebviewWindow,
+    event: &str,
+    payload: &Value,
+) -> Result<(), String> {
+    let event = serde_json::to_string(event)
+        .map_err(|error| format!("Could not encode extension event name: {error}"))?;
+    let payload = serde_json::to_string(payload)
+        .map_err(|error| format!("Could not encode extension event payload: {error}"))?;
+    window
+        .eval(&format!(
+            "window.dispatchEvent(new CustomEvent('__omni_extension_event__',{{detail:{{name:{event},payload:{payload}}}}}));"
+        ))
+        .map_err(|error| format!("Could not dispatch extension event to webview: {error}"))
+}
+
 pub(crate) fn build_extension_initialization_script(
     extensions: &Value,
     api_token: &str,
@@ -177,16 +242,17 @@ pub(crate) fn build_extension_initialization_script(
                     .get("js")
                     .and_then(Value::as_array)
                     .ok_or_else(|| format!("{section_name} JavaScript sources must be an array"))?;
-                let mut function = String::from("function(chrome){\n");
+                let mut source_functions = Vec::new();
                 for source in sources {
                     let source = source
                         .as_str()
                         .ok_or_else(|| format!("{section_name} source must be a string"))?;
+                    let mut function = String::from("function(chrome,window,document){\n");
                     function.push_str(source);
-                    function.push_str("\n;\n");
+                    function.push_str("\n}");
+                    source_functions.push(function);
                 }
-                function.push('}');
-                functions.push(function);
+                functions.push(format!("[{}]", source_functions.join(",")));
             }
             if let Some(metadata_section) = metadata_extension
                 .get_mut(section_name)
@@ -286,10 +352,11 @@ pub(super) fn validate_extension_storage_window(
 #[cfg(test)]
 mod tests {
     use super::{
-        build_extension_initialization_script, extension_background_window_label,
-        extension_popup_launch_data, extension_target_for_webview, is_shell_storage_window,
-        is_webapp_storage_window, list_extensions,
+        ExtensionRuntime, build_extension_initialization_script, extension_background_window_label,
+        extension_injects_into_url, extension_popup_launch_data, extension_target_for_webview,
+        is_shell_storage_window, is_webapp_storage_window, list_extensions,
     };
+    use tauri::Url;
 
     #[test]
     fn extension_popup_launch_data_uses_validated_runtime_resources() {
@@ -482,6 +549,38 @@ mod tests {
     }
 
     #[test]
+    fn extension_injection_matching_respects_target_and_url_patterns() {
+        let runtime = ExtensionRuntime(serde_json::json!([{
+            "id": "theme",
+            "targets": { "webapps": true },
+            "preloads": [{ "matches": ["<all_urls>"] }],
+            "contentScripts": [],
+        }]));
+
+        assert!(extension_injects_into_url(
+            &runtime,
+            "theme",
+            &Url::parse("https://example.com/").unwrap(),
+        ));
+        assert!(!extension_injects_into_url(
+            &runtime,
+            "other",
+            &Url::parse("https://example.com/").unwrap(),
+        ));
+
+        let runtime_without_webapp_target = ExtensionRuntime(serde_json::json!([{
+            "id": "theme",
+            "targets": { "webapps": false },
+            "preloads": [{ "matches": ["<all_urls>"] }],
+        }]));
+        assert!(!extension_injects_into_url(
+            &runtime_without_webapp_target,
+            "theme",
+            &Url::parse("https://example.com/").unwrap(),
+        ));
+    }
+
+    #[test]
     fn extension_script_installs_content_scripts_and_chrome_storage_api() {
         let extensions = serde_json::json!([{
             "id": "omni-theme",
@@ -503,9 +602,9 @@ mod tests {
         assert!(script.contains("chrome.storage.local.get"));
         assert!(script.contains("extension-storage-changed"));
         assert!(script.contains("body { color: red; }"));
-        assert!(script.contains("function(chrome){"));
-        assert!(script.contains("\"preloads\":[function(chrome){"));
-        assert!(script.contains("\"contentScripts\":[function(chrome){"));
+        assert!(script.contains("function(chrome,window,document){"));
+        assert!(script.contains("\"preloads\":[[function(chrome,window,document){"));
+        assert!(script.contains("\"contentScripts\":[[function(chrome,window,document){"));
         assert!(script.contains("window.__preload__ = true;"));
         assert!(script.contains("document.__omniExtensionsInitialized"));
         assert!(!script.contains("new Function"));

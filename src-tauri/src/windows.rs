@@ -30,6 +30,8 @@ use crate::{
 #[cfg(target_os = "windows")]
 mod explorer_fullscreen;
 #[cfg(target_os = "windows")]
+mod extension_context_menu;
+#[cfg(target_os = "windows")]
 mod fullscreen_monitor_bounds;
 #[cfg(target_os = "windows")]
 mod monitor_bounds;
@@ -188,6 +190,13 @@ pub(crate) fn build_managed_program_window<'a>(
             return Err(format!("Could not open {label}: {error}"));
         }
     };
+
+    #[cfg(target_os = "windows")]
+    if crate::extensions::extension_target_for_webview(&label) == "webapps" {
+        if let Err(error) = extension_context_menu::attach(app, &window) {
+            eprintln!("[extensions] could not initialize native context menu: {error}");
+        }
+    }
 
     #[cfg(target_os = "windows")]
     if need_decoration {

@@ -7,7 +7,6 @@
   document.__omniExtensionsInitialized = true;
 
   const invoke = window.__TAURI__?.core?.invoke;
-  const contextMenuEntries = new Map();
 
   function matches(pattern, href) {
     let url;
@@ -70,95 +69,6 @@
   function createMessageId() {
     return globalThis.crypto?.randomUUID?.()
       || `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-  }
-
-  function installContextMenuSupport(extension) {
-    if (target !== 'webapps' || !extension.permissions?.includes('contextMenus')
-      || !extension.hostPermissions?.some((pattern) => matches(pattern, location.href))) {
-      return;
-    }
-
-    const refresh = () => invoke('extension_context_menus_get', {
-      extensionId: extension.id,
-      apiToken,
-    }).then((items) => contextMenuEntries.set(extension.id, items))
-      .catch((error) => console.error('[extensions] context menu load failed:', error));
-
-    if (window.__TAURI__?.event?.listen) {
-      window.__TAURI__.event.listen('extension-context-menus-changed', ({ payload }) => {
-        if (payload?.extensionId === extension.id) void refresh();
-      }).catch((error) =>
-        console.error('[extensions] context menu subscription failed:', error));
-    }
-    void refresh();
-
-    window.addEventListener('contextmenu', (event) => {
-      const selectionText = String(window.getSelection?.() || '');
-      const items = contextMenuEntries.get(extension.id) || [];
-      const matchingItems = items.filter((item) => {
-        const contexts = item.contexts || ['page'];
-        return contexts.includes('all')
-          || contexts.includes('page')
-          || (selectionText && contexts.includes('selection'));
-      });
-      if (!matchingItems.length) return;
-      event.preventDefault();
-
-      document.querySelectorAll('[data-omni-extension-menu]').forEach((menu) => menu.remove());
-      const menu = document.createElement('div');
-      menu.dataset.omniExtensionMenu = extension.id;
-      Object.assign(menu.style, {
-        position: 'fixed',
-        left: `${event.clientX}px`,
-        top: `${event.clientY}px`,
-        zIndex: '2147483647',
-        minWidth: '180px',
-        padding: '4px',
-        border: '1px solid #777',
-        borderRadius: '6px',
-        background: '#252525',
-        color: '#fff',
-        boxShadow: '0 4px 16px #0008',
-        font: '13px sans-serif',
-      });
-      for (const item of matchingItems) {
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.textContent = item.title;
-        Object.assign(button.style, {
-          display: 'block',
-          width: '100%',
-          padding: '7px 10px',
-          border: '0',
-          background: 'transparent',
-          color: 'inherit',
-          textAlign: 'left',
-          cursor: 'pointer',
-        });
-        button.addEventListener('click', () => {
-          void invoke('extension_context_menus_clicked', {
-            extensionId: extension.id,
-            info: {
-              menuItemId: item.id,
-              pageUrl: location.href,
-              selectionText,
-              linkUrl: event.target.closest?.('a')?.href || undefined,
-              frameId: 0,
-            },
-            apiToken,
-          }).catch((error) =>
-            console.error('[extensions] context menu action failed:', error));
-          menu.remove();
-        });
-        menu.appendChild(button);
-      }
-      document.body.appendChild(menu);
-      const closeMenu = () => menu.remove();
-      setTimeout(() => {
-        window.addEventListener('click', closeMenu, { once: true });
-        window.addEventListener('blur', closeMenu, { once: true });
-      }, 0);
-    });
   }
 
   function makeApi(id) {
@@ -305,25 +215,22 @@
       };
     }
 
-    if (window.__TAURI__?.event?.listen) {
-      window.__TAURI__.event.listen('extension-storage-changed', async ({ payload }) => {
-        if (payload?.extensionId !== id) return;
-        const area = payload.area || 'local';
-        const keys = Array.isArray(payload.keys) ? payload.keys : [];
-        const previous = { ...storageCache[area] };
-        const current = await readStorage(keys, area);
-        const changes = {};
-        for (const key of keys) {
-          const oldExists = Object.hasOwn(previous, key);
-          const newExists = Object.hasOwn(current, key);
-          if (oldExists && newExists && Object.is(previous[key], current[key])) continue;
-          if (oldExists) changes[key] = { oldValue: previous[key] };
-          if (newExists) changes[key] = { ...changes[key], newValue: current[key] };
-        }
-        notifyStorageChanged(changes, area);
-      }).catch((error) =>
-        console.error('[extensions] storage event subscription failed:', error));
-    }
+    subscribe('extension-storage-changed', async (payload) => {
+      if (payload?.extensionId !== id) return;
+      const area = payload.area || 'local';
+      const keys = Array.isArray(payload.keys) ? payload.keys : [];
+      const previous = { ...storageCache[area] };
+      const current = await readStorage(keys, area);
+      const changes = {};
+      for (const key of keys) {
+        const oldExists = Object.hasOwn(previous, key);
+        const newExists = Object.hasOwn(current, key);
+        if (oldExists && newExists && Object.is(previous[key], current[key])) continue;
+        if (oldExists) changes[key] = { oldValue: previous[key] };
+        if (newExists) changes[key] = { ...changes[key], newValue: current[key] };
+      }
+      notifyStorageChanged(changes, area);
+    });
 
     const runtime = {
       id,
@@ -497,6 +404,15 @@
     const action = { onClicked: eventFor(new Set()) };
 
     function subscribe(name, listener) {
+      if (target === 'webapps'
+        || (target === 'background' && name === 'extension-context-menu-clicked')) {
+        window.addEventListener('__omni_extension_event__', ({ detail }) => {
+          if (detail?.name === name && detail.payload?.extensionId === id) {
+            listener(detail.payload);
+          }
+        });
+        return;
+      }
       if (!window.__TAURI__?.event?.listen) return;
       window.__TAURI__.event.listen(name, ({ payload }) => {
         if (payload?.extensionId === id) listener(payload);
@@ -676,7 +592,6 @@
         (document.head || document.documentElement).appendChild(script);
       };
       const api = extensionPage?.id === extension.id ? window.chrome : makeApi(extension.id);
-      installContextMenuSupport(extension);
       Object.assign(window.chrome || (window.chrome = {}), api);
       if (document.readyState === 'loading') {
         document.addEventListener('DOMContentLoaded', startBackground, { once: true });
@@ -709,8 +624,8 @@
           observer.observe(document, { childList: true, subtree: true });
         }
       }
-      const execute = executors[extensionIndex]?.[section]?.[entryIndex];
-      if (typeof execute !== 'function') {
+      const executeSources = executors[extensionIndex]?.[section]?.[entryIndex];
+      if (!Array.isArray(executeSources)) {
         console.error(`[extensions] ${section} executor is unavailable:`, extension.id, entryIndex);
         return;
       }
@@ -719,10 +634,27 @@
         window.chrome = window.chrome || {};
         Object.assign(window.chrome, api);
       }
-      try {
-        execute.call(window, chromeApi);
-      } catch (error) {
-        console.error(`[extensions] ${section} script failed:`, extension.id, error);
+      for (const [sourceIndex, execute] of executeSources.entries()) {
+        if (typeof execute !== 'function') {
+          console.error(
+            `[extensions] ${section} script executor is unavailable:`,
+            extension.id,
+            entryIndex,
+            sourceIndex,
+          );
+          continue;
+        }
+        try {
+          execute.call(window, chromeApi, window, window.document);
+        } catch (error) {
+          console.error(
+            `[extensions] ${section} script failed:`,
+            extension.id,
+            entryIndex,
+            sourceIndex,
+            error,
+          );
+        }
       }
     }
 
