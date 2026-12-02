@@ -14,7 +14,7 @@ use std::{
 };
 
 use serde_json::{Value, json};
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Manager, State, WebviewWindow};
 
 pub(crate) mod filesystem;
 mod open_file_path;
@@ -311,10 +311,24 @@ pub(crate) async fn call_node(
 #[tauri::command]
 pub(crate) async fn node_request(
     app: AppHandle,
+    window: WebviewWindow,
+    extension_runtime: State<'_, crate::extensions::ExtensionRuntime>,
     state: State<'_, NodeBridge>,
     method: String,
     payload: Value,
 ) -> Result<Value, String> {
+    let label = window.label();
+    let componentextension_window =
+        crate::componentextension::is_componentextension_window(&window, &extension_runtime);
+    if !(matches!(
+        label,
+        "desktop" | "panel" | "controls" | "overview" | "window-settings"
+    ) || label.starts_with("component-")
+        || componentextension_window
+        || label.starts_with("decoration-"))
+    {
+        return Err("Node.js access is unavailable to this window".to_string());
+    }
     #[cfg(target_os = "windows")]
     if method == "manage-native-window" || method == "manage-hidden-window" {
         return windows_window_management::manage_window(

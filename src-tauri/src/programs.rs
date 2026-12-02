@@ -122,7 +122,7 @@ fn list_programs_for_directory(root: &Path, category: &str) -> Result<Vec<Value>
             "name": name,
             "category": category,
             "entryPoint": entry_point.map(|path| path.to_string_lossy().replace('\\', "/")),
-            "launchable": category == "webapps" && built,
+            "launchable": (category == "webapps" || category == "componentextensions") && built,
         }));
     }
     Ok(programs)
@@ -154,6 +154,7 @@ pub(crate) fn list_programs(root: &Path, platform: &str) -> Result<Vec<Value>, S
     let mut programs = list_component_apps(root, platform)?;
     programs.extend(list_programs_for_directory(root, "webapps")?);
     programs.extend(list_programs_for_directory(root, "extensions")?);
+    programs.extend(list_programs_for_directory(root, "componentextensions")?);
     programs.sort_by(|left, right| {
         let left_category = left["category"].as_str().unwrap_or_default();
         let right_category = right["category"].as_str().unwrap_or_default();

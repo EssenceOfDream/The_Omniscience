@@ -1,0 +1,19 @@
+{
+  "manifest_version": 3,
+  "name": "UnderRave: Ограничения видео",
+  "version": "1.0.0",
+  "description": "Настройки доступных атрибутов и элементов управления видео.",
+  "permissions": ["storage"],
+  "host_permissions": ["<all_urls>"],
+  "action": { "default_popup": "index.html" },
+  "content_scripts": [{
+    "matches": ["<all_urls>"],
+    "js": ["contents/init.js", "contents/lifting_restrictions.js"],
+    "run_at": "document_start",
+    "all_frames": true
+  }],
+  "web_accessible_resources": [{
+    "resources": ["initial_config.json"],
+    "matches": ["<all_urls>"]
+  }]
+}

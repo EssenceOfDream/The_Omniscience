@@ -72,6 +72,7 @@
   }
 
   function makeApi(id) {
+    const extension = extensions.find((entry) => entry.id === id);
     const storageListeners = new Set();
     const storageCache = { local: {}, sync: {} };
     const messageListeners = new Set();
@@ -237,11 +238,13 @@
       getURL(path = '') {
         const cleanPath = String(path).replace(/^\/+/, '');
         const encodedPath = cleanPath.split('/').map(encodeURIComponent).join('/');
-        const resourceBase = extensions.find((extension) => extension.id === id)?.resourceBaseUrl;
-        const extensionPath = `/extensions/${encodeURIComponent(id)}/${encodedPath}`;
+        const resourceBase = extension?.resourceBaseUrl;
+        const category = extension?.resourceCategory || 'extensions';
+        const directoryName = encodeURIComponent(extension?.directoryName || id);
+        const extensionPath = `/${category}/${directoryName}/${encodedPath}`;
         if (resourceBase) return `${resourceBase}${extensionPath}`;
         const pagePath = location.pathname.match(
-          new RegExp(`^(.*?/extensions/${id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/)`),
+          new RegExp(`^(.*?/${category}/${directoryName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/)`),
         );
         return pagePath
           ? `${location.origin}${pagePath[1]}${encodedPath}`
@@ -402,6 +405,30 @@
       onClicked: eventFor(new Set()),
     };
     const action = { onClicked: eventFor(new Set()) };
+    const omniscience = extension?.kind === 'componentextension'
+      ? {
+        node: {
+          request(method, payload = {}) {
+            if (typeof method !== 'string' || !method) {
+              return Promise.reject(new Error('A Node.js method is required'));
+            }
+            return invoke('node_request', { method, payload });
+          },
+        },
+        rust: {
+          invoke(method, payload = {}) {
+            if (typeof method !== 'string' || !method) {
+              return Promise.reject(new Error('A Rust method is required'));
+            }
+            return invoke('componentextension_request', {
+              componentextensionId: extension.directoryName,
+              method,
+              payload,
+            });
+          },
+        },
+      }
+      : undefined;
 
     function subscribe(name, listener) {
       if (target === 'webapps'
@@ -494,6 +521,7 @@
       scripting,
       contextMenus,
       action,
+      ...(omniscience ? { omniscience } : {}),
       webview: window.chrome?.webview,
     };
   }
@@ -543,17 +571,19 @@
   }
 
   const extensionPage = extensions.find((extension) => {
+    const category = extension.resourceCategory || 'extensions';
+    const directoryName = encodeURIComponent(extension.directoryName || extension.id);
     if (extension.resourceBaseUrl) {
       try {
         const base = new URL(extension.resourceBaseUrl);
         return location.origin === base.origin
-          && location.pathname.startsWith(`/extensions/${encodeURIComponent(extension.id)}/`);
+          && location.pathname.startsWith(`/${category}/${directoryName}/`);
       } catch {
         return false;
       }
     }
     return location.pathname.match(
-      new RegExp(`(?:^|/)extensions/${extension.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/`),
+      new RegExp(`(?:^|/)${category}/${directoryName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/`),
     );
   });
   if (extensionPage) {

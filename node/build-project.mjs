@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { cp, mkdir } from 'node:fs/promises';
+import { cp, mkdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -13,6 +13,7 @@ global.paths = {
   publicDir: path.join(projectRoot, 'public'),
   distDir: buildDir,
   componentappsDir: path.join(projectRoot, 'componentapps'),
+  componentextensionsDir: path.join(projectRoot, 'componentextensions'),
   webappsDir: path.join(projectRoot, 'webapps'),
 };
 
@@ -30,12 +31,25 @@ await Promise.all([
   mkdir(publicAssets, { recursive: true }),
   mkdir(bundledAssets, { recursive: true }),
 ]);
+for (const root of [publicAssets, bundledAssets]) {
+  await Promise.all(['extensions', 'componentextensions'].map((category) =>
+    rm(path.join(root, category), { recursive: true, force: true })));
+}
 const backgroundPage = path.join(scriptDir, 'extension-background.html');
 await Promise.all([
   cp(backgroundPage, path.join(publicAssets, 'extension-background.html'), { force: true }),
   cp(backgroundPage, path.join(bundledAssets, 'extension-background.html'), { force: true }),
 ]);
-for (const directory of ['assets', 'componentapps', 'webapps', 'extensions', 'images', 'libs', 'styles']) {
+for (const directory of [
+  'assets',
+  'componentapps',
+  'componentextensions',
+  'webapps',
+  'extensions',
+  'images',
+  'libs',
+  'styles',
+]) {
   const source = path.join(buildDir, directory);
   if (!existsSync(source)) continue;
   await Promise.all([

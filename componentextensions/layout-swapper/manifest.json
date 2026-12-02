@@ -1,0 +1,20 @@
+{
+  "manifest_version": 3,
+  "name": "UnderRave: Смена раскладки",
+  "version": "1.0.0",
+  "description": "Преобразование выделенного текста между русской и английской раскладками.",
+  "permissions": ["storage", "tabs", "contextMenus"],
+  "host_permissions": ["<all_urls>"],
+  "action": { "default_popup": "index.html" },
+  "background": { "service_worker": "background.js", "type": "module" },
+  "content_scripts": [{
+    "matches": ["<all_urls>"],
+    "js": ["contents/init.js", "contents/layout_swapper.js"],
+    "run_at": "document_start",
+    "all_frames": true
+  }],
+  "web_accessible_resources": [{
+    "resources": ["initial_config.json"],
+    "matches": ["<all_urls>"]
+  }]
+}

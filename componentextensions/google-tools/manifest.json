@@ -1,0 +1,14 @@
+{
+  "manifest_version": 3,
+  "name": "UnderRave: Google",
+  "version": "1.0.0",
+  "description": "Настройка отображения Google Images.",
+  "permissions": ["storage"],
+  "host_permissions": ["*://www.google.com/*"],
+  "action": { "default_popup": "index.html" },
+  "content_scripts": [{
+    "matches": ["*://www.google.com/*"],
+    "js": ["contents/google.js"],
+    "run_at": "document_end"
+  }]
+}

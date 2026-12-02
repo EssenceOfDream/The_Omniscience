@@ -65,8 +65,8 @@ export default defineConfig(() => ({
         }
       : undefined,
     watch: {
-      // 3. tell Vite to ignore watching `src-tauri`
-      ignored: ["**/src-tauri/**"],
+      // Avoid reloads while generated frontend assets are refreshed.
+      ignored: ["**/src-tauri/**", "**/public/omniscience/**"],
     },
   },
   preview: {

@@ -192,7 +192,7 @@ pub(crate) fn build_managed_program_window<'a>(
     };
 
     #[cfg(target_os = "windows")]
-    if crate::extensions::extension_target_for_webview(&label) == "webapps" {
+    if crate::extensions::webview_supports_extension_context_menus(&label) {
         if let Err(error) = extension_context_menu::attach(app, &window) {
             eprintln!("[extensions] could not initialize native context menu: {error}");
         }

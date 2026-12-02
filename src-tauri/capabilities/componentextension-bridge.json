@@ -1,0 +1,10 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "componentextension-bridge",
+  "description": "Scoped Node and Rust bridge for local componentextension windows",
+  "remote": {
+    "urls": ["http://127.0.0.1:*"]
+  },
+  "windows": ["program-componentextension-*"],
+  "permissions": ["componentextension-bridge-commands"]
+}

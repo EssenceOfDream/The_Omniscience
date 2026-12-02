@@ -94,6 +94,7 @@ const runtimeDirectories = [
   ['componentapps', 'componentapps'],
   ['webapps', 'webapps'],
   ['extensions', 'extensions'],
+  ['componentextensions', 'componentextensions'],
   ['public/omniscience', 'public/omniscience'],
 ];
 for (const [source, archivePath] of runtimeDirectories) {

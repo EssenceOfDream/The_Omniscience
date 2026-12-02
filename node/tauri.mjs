@@ -60,21 +60,26 @@ if (args[0] === 'dev') {
     && await isPortAvailable(requestedPort);
   const port = hasRequestedPort ? requestedPort : await findAvailablePort();
   process.env.OMNISCIENCE_DEV_PORT = String(port);
-  const beforeDevCommand = [
-    'npm run build:project',
-    `npm run preview -- --host 127.0.0.1 --port ${port} --strictPort`,
-  ].join(' && ');
-
   const devConfig = {
     ...existingConfig,
     build: {
       ...existingConfig.build,
       devUrl: `http://127.0.0.1:${port}`,
-      beforeDevCommand,
+      beforeDevCommand: {
+        script: 'node node/startDevFrontend.mjs',
+        cwd: projectRoot,
+        wait: false,
+      },
     },
   };
   args.push('--config', JSON.stringify(devConfig));
-  console.log(`[tauri] Using available preview port ${port}.`);
+  console.log(`[tauri] Using available frontend dev port ${port}.`);
+}
+
+if (args[0] === 'build') {
+  // Keep release compilation within memory on machines with limited RAM.
+  // This also prevents Tauri builds from spawning concurrent rustc jobs.
+  process.env.CARGO_BUILD_JOBS = '1';
 }
 
 const child = spawn(process.execPath, [tauriCli, ...args], {

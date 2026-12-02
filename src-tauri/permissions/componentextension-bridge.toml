@@ -1,0 +1,7 @@
+[[permission]]
+identifier = "componentextension-bridge-commands"
+description = "Allows componentextension windows to use the scoped Node and Rust bridges."
+commands.allow = [
+  "node_request",
+  "componentextension_request"
+]

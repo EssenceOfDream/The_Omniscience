@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "The_Omniscience"
-version = "13.8.0"
+version = "13.9.0"
 dependencies = [
  "base64 0.23.1",
  "image",

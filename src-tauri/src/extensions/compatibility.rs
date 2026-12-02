@@ -157,6 +157,36 @@ fn numeric_tab_id(label: &str) -> Option<u64> {
     label.strip_prefix("program-")?.parse().ok()
 }
 
+fn extension_page_matches(window: &WebviewWindow, runtime: &ExtensionRuntime, id: &str) -> bool {
+    let Some(extension) = runtime.0.as_array().and_then(|extensions| {
+        extensions
+            .iter()
+            .find(|extension| extension.get("id").and_then(Value::as_str) == Some(id))
+    }) else {
+        return false;
+    };
+    let category = extension
+        .get("resourceCategory")
+        .and_then(Value::as_str)
+        .unwrap_or("extensions");
+    let directory_name = extension
+        .get("directoryName")
+        .and_then(Value::as_str)
+        .unwrap_or(id);
+    let label_matches = if category == "componentextensions" {
+        window.label().starts_with("program-componentextension-")
+    } else {
+        window.label().starts_with("program-extension-")
+    };
+    label_matches
+        && window.url().ok().is_some_and(|url| {
+            url.path().starts_with(&format!(
+                "/{category}/{}/",
+                crate::programs::encode_uri_component(directory_name)
+            ))
+        })
+}
+
 #[tauri::command]
 pub(crate) async fn extension_runtime_send_message(
     app: AppHandle,
@@ -506,13 +536,12 @@ pub(crate) async fn extension_runtime_connect(
             let _ = webview.emit("extension-runtime-connect", message.clone());
             continue;
         }
-        if !label.starts_with("program-extension-") {
+        if !label.starts_with("program-extension-")
+            && !label.starts_with("program-componentextension-")
+        {
             continue;
         }
-        let is_matching_extension_page = webview
-            .url()
-            .ok()
-            .is_some_and(|url| url.path().contains(&format!("/extensions/{extension_id}/")));
+        let is_matching_extension_page = extension_page_matches(&webview, &runtime, &extension_id);
         if is_matching_extension_page {
             let _ = webview.emit("extension-runtime-connect", message.clone());
         }
@@ -525,6 +554,7 @@ pub(crate) async fn extension_runtime_port_message(
     app: AppHandle,
     window: WebviewWindow,
     token: State<'_, ExtensionApiToken>,
+    runtime: State<'_, ExtensionRuntime>,
     ports: State<'_, ExtensionPorts>,
     extension_id: String,
     port_id: String,
@@ -551,10 +581,7 @@ pub(crate) async fn extension_runtime_port_message(
                 continue;
             }
             if label == extension_background_window_label(&extension_id)
-                || (label.starts_with("program-extension-")
-                    && webview.url().ok().is_some_and(|url| {
-                        url.path().contains(&format!("/extensions/{extension_id}/"))
-                    }))
+                || extension_page_matches(&webview, &runtime, &extension_id)
             {
                 let _ = webview.emit("extension-runtime-port-message", event.clone());
             }
@@ -574,6 +601,7 @@ pub(crate) async fn extension_runtime_disconnect(
     app: AppHandle,
     window: WebviewWindow,
     token: State<'_, ExtensionApiToken>,
+    runtime: State<'_, ExtensionRuntime>,
     ports: State<'_, ExtensionPorts>,
     extension_id: String,
     port_id: String,
@@ -595,10 +623,7 @@ pub(crate) async fn extension_runtime_disconnect(
     }
     for (label, webview) in app.webview_windows() {
         if label == extension_background_window_label(&extension_id)
-            || (label.starts_with("program-extension-")
-                && webview.url().ok().is_some_and(|url| {
-                    url.path().contains(&format!("/extensions/{extension_id}/"))
-                }))
+            || extension_page_matches(&webview, &runtime, &extension_id)
         {
             let _ = webview.emit("extension-runtime-port-disconnect", event.clone());
         }

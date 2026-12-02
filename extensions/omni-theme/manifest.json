@@ -19,6 +19,7 @@
     "targets": {
       "webapps": true,
       "componentapps": true,
+      "componentextensions": true,
       "extensions": true,
       "shell": true,
       "devtools": false

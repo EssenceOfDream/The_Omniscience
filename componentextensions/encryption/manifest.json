@@ -1,0 +1,22 @@
+{
+  "manifest_version": 3,
+  "name": "UnderRave: Шифрование",
+  "version": "1.0.0",
+  "description": "Настройка локального шифрования и расшифровки сообщений.",
+  "permissions": ["storage"],
+  "host_permissions": ["<all_urls>"],
+  "action": { "default_popup": "index.html" },
+  "content_scripts": [{
+    "matches": ["<all_urls>"],
+    "js": [
+      "contents/init.js",
+      "bundles/encrypt.js"
+    ],
+    "run_at": "document_start",
+    "all_frames": true
+  }],
+  "web_accessible_resources": [{
+    "resources": ["initial_config.json"],
+    "matches": ["<all_urls>"]
+  }]
+}

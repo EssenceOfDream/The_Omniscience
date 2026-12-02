@@ -1,5 +1,6 @@
 pub(crate) mod componentapp;
 pub(crate) mod componentapp_power;
+pub(crate) mod componentextension;
 pub(crate) mod desktop;
 pub(crate) mod extensions;
 pub(crate) mod node;
@@ -18,6 +19,10 @@ pub(crate) mod componentapp_backends {
     include!(concat!(env!("OUT_DIR"), "/componentapp_backends.rs"));
 }
 
+pub(crate) mod componentextension_backends {
+    include!(concat!(env!("OUT_DIR"), "/componentextension_backends.rs"));
+}
+
 #[cfg(target_os = "windows")]
 pub(crate) mod windows_drag;
 
@@ -26,6 +31,7 @@ use tauri::{Emitter, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, webvie
 
 use crate::{
     componentapp::componentapp_request,
+    componentextension::componentextension_request,
     desktop::{get_file_icons, show_desktop_context_menu, start_file_drag, trash_path},
     extensions::{
         EXTENSION_INIT_SCRIPT, ExtensionApiToken, ExtensionRuntime,
@@ -299,6 +305,7 @@ pub fn run() {
             trash_path,
             show_desktop_context_menu,
             componentapp_request,
+            componentextension_request,
             toggle_overview,
             open_overview,
             close_overview,

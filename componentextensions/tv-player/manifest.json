@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "UnderRave: ТВ",
+  "version": "1.0.0",
+  "description": "Каталог телеканалов с быстрым переходом в полноэкранный просмотр.",
+  "permissions": ["tabs", "scripting"],
+  "host_permissions": ["<all_urls>"],
+  "action": { "default_popup": "index.html" },
+  "background": { "service_worker": "background.js", "type": "module" }
+}

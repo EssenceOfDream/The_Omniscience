@@ -9,6 +9,7 @@ commands.allow = [
   "trash_path",
   "show_desktop_context_menu",
   "componentapp_request",
+  "componentextension_request",
   "toggle_overview",
   "open_overview",
   "close_overview",

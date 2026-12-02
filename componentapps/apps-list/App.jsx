@@ -13,6 +13,7 @@ import { filterApps, groupAppsByFirstLetter } from './searchApps.js';
 
 const KIND_COLOR = {
   componentapp: '#6f42c1',
+  componentextension: '#9c27b0',
   webapp: '#2196f3',
   extension: '#4caf50',
   native: '#ff9800',
@@ -22,6 +23,7 @@ const KIND_COLOR = {
 const FILTERS = [
   { id: 'all', label: 'Все' },
   { id: 'componentapp', label: 'Componentapps' },
+  { id: 'componentextension', label: 'Componentextensions' },
   { id: 'webapp', label: 'Webapps' },
   { id: 'extension', label: 'Расширения' },
   { id: 'native', label: 'Программы' },
@@ -31,6 +33,7 @@ const FILTERS = [
 const FILTER_COLOR = {
   all: '#a855f7',
   componentapp: KIND_COLOR.componentapp,
+  componentextension: KIND_COLOR.componentextension,
   webapp: KIND_COLOR.webapp,
   extension: KIND_COLOR.extension,
   native: KIND_COLOR.native,
@@ -136,7 +139,10 @@ export default function App({ desktopId }) {
       .catch((err) => console.error('[apps-list] native:', err))
       .finally(() => setLoadingNative(false));
 
-    desktopApi.invoke('get-extensions-list')
+    window.__TAURI__?.core?.invoke('node_request', {
+      method: 'get-extensions-list',
+      payload: {},
+    })
       .then((list) => setExtensions(list || []))
       .catch((err) => console.error('[apps-list] extensions:', err))
       .finally(() => setLoadingExtensions(false));
@@ -241,6 +247,15 @@ export default function App({ desktopId }) {
     }
 
     // Попап расширения открывается в отдельном окне приложения.
+    if (app.kind === 'componentextension') {
+      if (!app.launchable) return;
+      window.__TAURI__?.core?.invoke('open_program', {
+        programId: app.programId,
+        params: {},
+      }).catch((err) => console.error('[apps-list] componentextension:', err));
+      return;
+    }
+
     if (app.kind === 'extension') {
       if (!app.launchable) return;
       desktopApi.invoke('open-extension-popup', { extensionId: app.extensionId })
@@ -406,7 +421,8 @@ export default function App({ desktopId }) {
                     />
 
                     <CardActionArea
-                      disabled={app.kind === 'extension' && !app.launchable}
+                      disabled={['extension', 'componentextension'].includes(app.kind)
+                        && !app.launchable}
                       onClick={() => handleClick(app)}
                       sx={{ p: 2, pt: 3, textAlign: 'center' }}
                     >

@@ -53,9 +53,10 @@ fn validate_extension_id(extension_id: &str) -> Result<(), String> {
 
 fn validate_extension_manifest(extension_root: &Path, extension_id: &str) -> Result<(), String> {
     validate_extension_id(extension_id)?;
+    let (category, directory_name) = extension_location(extension_id);
     let manifest_path = extension_root
-        .join("extensions")
-        .join(extension_id)
+        .join(category)
+        .join(directory_name)
         .join("manifest.json");
     let metadata = fs::symlink_metadata(&manifest_path)
         .map_err(|error| format!("Could not read extension {extension_id} manifest: {error}"))?;
@@ -88,6 +89,13 @@ fn validate_extension_manifest(extension_root: &Path, extension_id: &str) -> Res
         ));
     }
     Ok(())
+}
+
+fn extension_location(extension_id: &str) -> (&'static str, &str) {
+    extension_id
+        .strip_prefix("componentextension-")
+        .map(|directory_name| ("componentextensions", directory_name))
+        .unwrap_or(("extensions", extension_id))
 }
 
 fn validate_storage_area(area: &str) -> Result<(), String> {

@@ -1,0 +1,20 @@
+{
+  "manifest_version": 3,
+  "name": "UnderRave: Инструменты видео",
+  "version": "1.0.0",
+  "description": "Поиск видео в Shadow DOM и запуск PiP из контекстного меню.",
+  "permissions": ["storage", "tabs", "contextMenus"],
+  "host_permissions": ["<all_urls>"],
+  "action": { "default_popup": "index.html" },
+  "background": { "service_worker": "background.js", "type": "module" },
+  "content_scripts": [{
+    "matches": ["<all_urls>"],
+    "js": ["contents/init.js", "contents/video_search.js"],
+    "run_at": "document_start",
+    "all_frames": true
+  }],
+  "web_accessible_resources": [{
+    "resources": ["initial_config.json"],
+    "matches": ["<all_urls>"]
+  }]
+}

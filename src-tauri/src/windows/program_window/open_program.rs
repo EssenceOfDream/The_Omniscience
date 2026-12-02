@@ -125,6 +125,19 @@ pub(crate) async fn open_program(
             &app.state::<crate::extensions::ExtensionRuntime>().0,
             name,
         )?
+    } else if category == "componentextensions" {
+        let runtime = &app.state::<crate::extensions::ExtensionRuntime>().0;
+        let id = runtime
+            .as_array()
+            .and_then(|extensions| {
+                extensions.iter().find(|extension| {
+                    extension.get("kind").and_then(Value::as_str) == Some("componentextension")
+                        && extension.get("directoryName").and_then(Value::as_str) == Some(name)
+                })
+            })
+            .and_then(|extension| extension.get("id").and_then(Value::as_str))
+            .ok_or_else(|| format!("Componentextension {name} is unavailable"))?;
+        crate::extensions::extension_popup_launch_data(runtime, id)?
     } else {
         if program["launchable"] != true {
             return Err("This program is not migrated to Tauri yet".to_string());
@@ -235,6 +248,7 @@ pub(crate) async fn open_program(
         (label, builder)
     } else {
         let is_extension_popup = kind == "extension_popup";
+        let is_componentextension = kind == "componentextension";
         let webview_url = if is_extension_popup {
             let url = result
                 .get("url")
@@ -255,12 +269,16 @@ pub(crate) async fn open_program(
         };
         let label = if is_extension_popup {
             format!("program-extension-{window_id}")
+        } else if is_componentextension {
+            format!("program-componentextension-{window_id}")
         } else {
             format!("program-{window_id}")
         };
         let theme_settings = current_theme_settings(&app)?;
         let target = if is_extension_popup {
             "extensions"
+        } else if is_componentextension {
+            "componentextensions"
         } else {
             "webapps"
         };

@@ -69,10 +69,15 @@ pub(crate) fn list_extensions(runtime: &Value) -> Result<Value, String> {
             Ok(serde_json::json!({
                 "id": id,
                 "extensionId": id,
+                "programId": if extension.get("kind").and_then(Value::as_str) == Some("componentextension") {
+                    format!("componentextensions:{}", extension.get("directoryName").and_then(Value::as_str).unwrap_or(id))
+                } else {
+                    format!("extensions:{id}")
+                },
                 "title": title,
                 "name": name,
-                "type": "extension",
-                "kind": "extension",
+                "type": extension.get("kind").and_then(Value::as_str).unwrap_or("extension"),
+                "kind": extension.get("kind").and_then(Value::as_str).unwrap_or("extension"),
                 "launchable": popup.as_str().is_some_and(|path| !path.is_empty())
                     || (extension.get("hasAction").and_then(Value::as_bool) == Some(true)
                         && extension
@@ -102,10 +107,20 @@ pub(crate) fn extension_popup_launch_data(
         .get("name")
         .and_then(Value::as_str)
         .ok_or_else(|| format!("Extension {extension_id} has no name"))?;
+    let category = extension
+        .get("resourceCategory")
+        .and_then(Value::as_str)
+        .unwrap_or("extensions");
+    let directory_name = extension
+        .get("directoryName")
+        .and_then(Value::as_str)
+        .unwrap_or(extension_id);
+    let componentextension = category == "componentextensions";
     let popup = extension
         .get("popup")
         .and_then(Value::as_str)
         .filter(|popup| !popup.is_empty())
+        .or_else(|| componentextension.then_some("index.html"))
         .ok_or_else(|| format!("Extension {name} has no action popup"))?;
     let icon = extension
         .get("icon")
@@ -121,22 +136,24 @@ pub(crate) fn extension_popup_launch_data(
         .path_segments_mut()
         .map_err(|_| format!("Could not prepare popup URL for extension {name}"))?
         .pop_if_empty()
-        .extend(["extensions", extension_id])
+        .extend([category, directory_name])
         .extend(popup.split('/'));
 
     Ok(serde_json::json!({
-        "kind": "extension_popup",
+        "kind": if componentextension { "componentextension" } else { "extension_popup" },
         "name": name,
         "icon": icon,
         "url": popup_url.as_str(),
-        "width": 360,
-        "height": 600,
+        "width": if componentextension { 900 } else { 360 },
+        "height": if componentextension { 700 } else { 600 },
     }))
 }
 
 pub(crate) fn extension_target_for_webview(label: &str) -> &'static str {
     if label.starts_with("program-extension-background-") {
         "background"
+    } else if label.starts_with("program-componentextension-") {
+        "componentextensions"
     } else if label.starts_with("component-") {
         "componentapps"
     } else if label.starts_with("program-extension-") {
@@ -146,6 +163,13 @@ pub(crate) fn extension_target_for_webview(label: &str) -> &'static str {
     } else {
         "shell"
     }
+}
+
+pub(crate) fn webview_supports_extension_context_menus(label: &str) -> bool {
+    matches!(
+        extension_target_for_webview(label),
+        "webapps" | "componentapps" | "extensions" | "componentextensions"
+    )
 }
 
 pub(crate) fn extension_injects_into_url(
@@ -318,7 +342,7 @@ pub(super) fn validate_extension_storage_window(
         .url()
         .map_err(|error| format!("Could not read extension storage window URL: {error}"))?;
 
-    if label.starts_with("program-extension-") {
+    if label.starts_with("program-extension-") || label.starts_with("program-componentextension-") {
         if label == extension_background_window_label(extension_id) {
             let url = window
                 .url()
@@ -335,7 +359,17 @@ pub(super) fn validate_extension_storage_window(
                 "Extension background cannot access another extension's storage".to_string(),
             );
         }
-        let expected_prefix = format!("/extensions/{extension_id}/");
+        let expected_prefix = if extension_id.starts_with("componentextension-") {
+            format!(
+                "/componentextensions/{}/",
+                crate::programs::encode_uri_component(&extension_id["componentextension-".len()..])
+            )
+        } else {
+            format!(
+                "/extensions/{}/",
+                crate::programs::encode_uri_component(extension_id)
+            )
+        };
         if url.host_str() != Some("127.0.0.1") || !url.path().starts_with(&expected_prefix) {
             return Err("Extension popup cannot access another extension's storage".to_string());
         }
@@ -355,6 +389,7 @@ mod tests {
         ExtensionRuntime, build_extension_initialization_script, extension_background_window_label,
         extension_injects_into_url, extension_popup_launch_data, extension_target_for_webview,
         is_shell_storage_window, is_webapp_storage_window, list_extensions,
+        webview_supports_extension_context_menus,
     };
     use tauri::Url;
 
@@ -379,6 +414,27 @@ mod tests {
             })
         );
         assert!(extension_popup_launch_data(&runtime, "missing").is_err());
+        let componentextension = serde_json::json!([{
+            "id": "componentextension-context-menu",
+            "directoryName": "context-menu",
+            "resourceCategory": "componentextensions",
+            "name": "Context menu",
+            "icon": null,
+            "popup": null,
+            "resourceBaseUrl": "http://127.0.0.1:12345",
+        }]);
+        assert_eq!(
+            extension_popup_launch_data(&componentextension, "componentextension-context-menu")
+                .unwrap(),
+            serde_json::json!({
+                "kind": "componentextension",
+                "name": "Context menu",
+                "icon": null,
+                "url": "http://127.0.0.1:12345/componentextensions/context-menu/index.html",
+                "width": 900,
+                "height": 700,
+            })
+        );
         assert!(
             extension_popup_launch_data(
                 &serde_json::json!([{
@@ -471,7 +527,7 @@ mod tests {
 
     #[test]
     fn extension_background_labels_encode_ids_for_tauri() {
-        let label = extension_background_window_label("UnderRave_extension-6.0.0");
+        let label = extension_background_window_label("legacy-fixture-6.0.0");
         assert!(label.starts_with("program-extension-background-"));
         assert!(
             label
@@ -480,7 +536,7 @@ mod tests {
         );
         assert_ne!(
             label,
-            extension_background_window_label("UnderRave_extension-6.0.1")
+            extension_background_window_label("legacy-fixture-6.0.1")
         );
     }
 
@@ -542,9 +598,25 @@ mod tests {
             ("program-1", "webapps"),
             ("program-popup-1", "webapps"),
             ("program-extension-1", "extensions"),
+            ("program-componentextension-1", "componentextensions"),
             (background_label.as_str(), "background"),
         ] {
             assert_eq!(extension_target_for_webview(label), target);
+        }
+    }
+
+    #[test]
+    fn native_context_menus_are_attached_to_extension_content_targets() {
+        for label in [
+            "program-1",
+            "component-browser",
+            "program-extension-1",
+            "program-componentextension-1",
+        ] {
+            assert!(webview_supports_extension_context_menus(label), "{label}");
+        }
+        for label in ["desktop", "program-extension-background-sample"] {
+            assert!(!webview_supports_extension_context_menus(label), "{label}");
         }
     }
 

@@ -13,6 +13,9 @@ pub(crate) async fn componentapp_request(
     method: String,
     payload: Value,
 ) -> Result<Value, String> {
+    if !window.label().starts_with("component-") {
+        return Err("Componentapp IPC is unavailable to this window".to_string());
+    }
     if app_id == "power-menu" && method == "power-menu:execute" {
         return crate::componentapp_power::perform_power_action(&payload).await;
     }

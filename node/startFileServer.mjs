@@ -29,12 +29,13 @@ function patternMatches(pattern, url) {
 }
 
 async function isWebAccessibleResource(distRoot, pathname, pageUrl) {
-  const resourceMatch = pathname.match(/^\/extensions\/([^/]+)\/(.+)$/);
+  const resourceMatch = pathname.match(/^\/(extensions|componentextensions)\/([^/]+)\/(.+)$/);
   if (!resourceMatch) return false;
+  const [, category, extensionId, resourcePath] = resourceMatch;
   let manifest;
   try {
     manifest = JSON.parse(await readFile(
-      path.join(distRoot, 'extensions', resourceMatch[1], 'manifest.json'),
+      path.join(distRoot, category, extensionId, 'manifest.json'),
       'utf8',
     ));
   } catch {
@@ -46,7 +47,7 @@ async function isWebAccessibleResource(distRoot, pathname, pageUrl) {
       const regex = new RegExp(
         `^${resource.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')}$`,
       );
-      return regex.test(resourceMatch[2]);
+      return regex.test(resourcePath);
     });
     return resourceAllowed && entry.matches.some((pattern) => patternMatches(pattern, pageUrl));
   });

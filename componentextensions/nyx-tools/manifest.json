@@ -1,0 +1,18 @@
+{
+  "manifest_version": 3,
+  "name": "UnderRave: NYX",
+  "version": "1.0.0",
+  "description": "Улучшения интерфейса nyx-app.ru.",
+  "host_permissions": ["*://nyx-app.ru/*", "*://*.nyx-app.ru/*"],
+  "action": { "default_popup": "index.html" },
+  "content_scripts": [{
+    "matches": ["*://nyx-app.ru/*", "*://*.nyx-app.ru/*"],
+    "js": ["contents/nyx.js"],
+    "css": ["styles/nyx.css"],
+    "run_at": "document_end"
+  }],
+  "web_accessible_resources": [{
+    "resources": ["styles/nyx.css"],
+    "matches": ["*://nyx-app.ru/*", "*://*.nyx-app.ru/*"]
+  }]
+}

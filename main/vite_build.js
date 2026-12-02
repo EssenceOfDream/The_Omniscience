@@ -3,17 +3,20 @@ import path from 'path';
 import fs from 'fs';
 import crypto from 'crypto';
 import { findComponentAppEntry, listComponentAppSources } from './componentapps.js';
+import { listComponentExtensionSources } from './componentextensions.js';
 
 function getBuildFingerprint(rootDir, inputDirs) {
+  const generatedPublicAssets = path.resolve(rootDir, 'public', 'omniscience');
   const files = [
     path.join(rootDir, 'main', 'vite_build.js'),
     path.join(rootDir, 'main', 'componentapps.js'),
+    path.join(rootDir, 'main', 'componentextensions.js'),
     path.join(rootDir, 'package.json'),
     path.join(rootDir, 'package-lock.json'),
   ];
 
   function collectFiles(dir) {
-    if (!fs.existsSync(dir)) return;
+    if (!fs.existsSync(dir) || path.resolve(dir) === generatedPublicAssets) return;
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       const filePath = path.join(dir, entry.name);
       if (entry.isDirectory()) collectFiles(filePath);
@@ -59,8 +62,8 @@ function copyAppSource(sourceDir, destinationDir, includeHtml = true) {
   });
 }
 
-function prepareComponentApps(apps, rootDir) {
-  const rootComponentappsDir = path.join(rootDir, 'componentapps');
+function prepareComponentApps(apps, rootDir, category = 'componentapps') {
+  const rootComponentappsDir = path.join(rootDir, category);
   const prepared = [];
 
   for (const app of apps) {
@@ -103,18 +106,52 @@ function prepareComponentApps(apps, rootDir) {
       }
     }
 
-    prepared.push({ name: app.name, appDir, htmlPath, cleanupHtml, cleanupDirectory });
+    prepared.push({
+      name: app.name,
+      appDir,
+      htmlPath,
+      cleanupHtml,
+      cleanupDirectory,
+      category,
+    });
   }
   return prepared;
 }
 
-function copyComponentappResources(apps, distDir) {
+function copyComponentappResources(apps, distDir, category = 'componentapps') {
   for (const app of apps) {
-    const destDir = path.join(distDir, 'componentapps', app.name);
+    const destDir = path.join(distDir, category, app.name);
     for (const source of app.sources) {
       copyAppSource(source.directory, destDir, false);
     }
   }
+}
+
+async function bundleEncryptionContentScript(rootDir, distDir) {
+  const entry = path.join(
+    rootDir,
+    'componentextensions',
+    'encryption',
+    'contents',
+    'encrypt.js',
+  );
+  if (!fs.existsSync(entry)) return;
+
+  await build({
+    configFile: false,
+    root: rootDir,
+    logLevel: 'warn',
+    build: {
+      outDir: path.join(distDir, 'componentextensions', 'encryption', 'bundles'),
+      emptyOutDir: false,
+      lib: {
+        entry,
+        name: 'OmniEncryption',
+        formats: ['iife'],
+        fileName: () => 'encrypt.js',
+      },
+    },
+  });
 }
 
 function findModuleFile(candidate) {
@@ -162,6 +199,7 @@ export default async function () {
   const distDir = global.paths.distDir;
   const componentappsDir = global.paths.componentappsDir;
   const componentApps = listComponentAppSources(rootDir);
+  const componentExtensions = listComponentExtensionSources(rootDir);
 
   const fingerprint = getBuildFingerprint(rootDir, [
     srcDir,
@@ -170,6 +208,8 @@ export default async function () {
     path.join(rootDir, 'webapps'),
     path.join(rootDir, 'legacy', 'componentapps'),
     componentappsDir,
+    path.join(rootDir, 'extensions'),
+    path.join(rootDir, 'componentextensions'),
   ]);
   const cachePath = path.join(distDir, '.vite-build-cache.json');
   if (fs.existsSync(cachePath)) {
@@ -185,10 +225,15 @@ export default async function () {
   }
 
   const preparedApps = prepareComponentApps(componentApps, rootDir);
+  const preparedComponentExtensions = prepareComponentApps(
+    componentExtensions,
+    rootDir,
+    'componentextensions',
+  );
   const input = {};
-  for (const app of preparedApps) {
+  for (const app of [...preparedApps, ...preparedComponentExtensions]) {
     if (fs.existsSync(app.htmlPath)) {
-      input[`componentapps/${app.name}/index.html`] = app.htmlPath;
+      input[`${app.category}/${app.name}/index.html`] = app.htmlPath;
     }
   }
 
@@ -231,10 +276,12 @@ export default async function () {
               fs.cpSync(webappsDir, dest, { recursive: true });
             }
             copyComponentappResources(componentApps, distDir);
+            copyComponentappResources(componentExtensions, distDir, 'componentextensions');
           },
         },
       ],
     });
+    await bundleEncryptionContentScript(rootDir, distDir);
 
     fs.writeFileSync(cachePath, JSON.stringify({
       fingerprint,
@@ -242,6 +289,10 @@ export default async function () {
     }));
   } finally {
     for (const app of preparedApps) {
+      if (app.cleanupHtml) fs.rmSync(app.htmlPath, { force: true });
+      if (app.cleanupDirectory) fs.rmSync(app.appDir, { recursive: true, force: true });
+    }
+    for (const app of preparedComponentExtensions) {
       if (app.cleanupHtml) fs.rmSync(app.htmlPath, { force: true });
       if (app.cleanupDirectory) fs.rmSync(app.appDir, { recursive: true, force: true });
     }

@@ -10,8 +10,23 @@ import DEFAULT_EXTENSION_TARGETS from './DEFAULT_EXTENSION_TARGETS.mjs';
 import extensionDirectory from './extensionDirectory.mjs';
 import readExtensionFile from './readExtensionFile.mjs';
 
-export default async function(projectRoot, extensionId, { includeSources = false } = {}) {
-  const directory = extensionDirectory(projectRoot, extensionId);
+export default async function(
+  projectRoot,
+  extensionId,
+  { includeSources = false, category = 'extensions' } = {},
+) {
+  const directory = extensionDirectory(projectRoot, extensionId, category);
+  const readResource = async (relativePath) => {
+    try {
+      return await readExtensionFile(directory, relativePath);
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+      return readExtensionFile(
+        path.join(projectRoot, 'public', 'omniscience', category, extensionId),
+        relativePath,
+      );
+    }
+  };
   const manifestPath = path.join(directory, 'manifest.json');
   if (!(await lstat(manifestPath)).isFile()) {
     throw new Error(`Extension ${extensionId} manifest is not a regular file`);
@@ -31,7 +46,10 @@ export default async function(projectRoot, extensionId, { includeSources = false
   if (!targetOverrides || typeof targetOverrides !== 'object' || Array.isArray(targetOverrides)) {
     throw new Error(`Extension ${extensionId} has invalid omniscience targets`);
   }
-  const targets = { ...DEFAULT_EXTENSION_TARGETS };
+  const targets = {
+    ...DEFAULT_EXTENSION_TARGETS,
+    ...(category === 'componentextensions' ? { componentextensions: true } : {}),
+  };
   for (const [target, enabled] of Object.entries(targetOverrides)) {
     if (!Object.hasOwn(DEFAULT_EXTENSION_TARGETS, target) || typeof enabled !== 'boolean') {
       throw new Error(`Extension ${extensionId} has an invalid omniscience target: ${target}`);
@@ -50,9 +68,9 @@ export default async function(projectRoot, extensionId, { includeSources = false
       if (!supportsRunAt && Object.hasOwn(entry, 'run_at')) {
         throw new Error(`Extension ${extensionId} preloads must not define run_at`);
       }
-      const css = await Promise.all((entry.css ?? []).map((file) => readExtensionFile(directory, file)));
+      const css = await Promise.all((entry.css ?? []).map(readResource));
       const js = await Promise.all((entry.js ?? []).map(async (file) => {
-        const source = await readExtensionFile(directory, file);
+        const source = await readResource(file);
         try {
           new Script(source, { filename: `${extensionId}/${file}` });
         } catch (error) {
@@ -87,7 +105,7 @@ export default async function(projectRoot, extensionId, { includeSources = false
     if (typeof serviceWorker !== 'string' || !serviceWorker) {
       throw new Error(`Extension ${extensionId} background requires a service_worker`);
     }
-    await readExtensionFile(directory, serviceWorker);
+    await readResource(serviceWorker);
     background = {
       serviceWorker,
       type: manifest.background.type === 'module' ? 'module' : 'classic',
@@ -99,7 +117,7 @@ export default async function(projectRoot, extensionId, { includeSources = false
   const popup = typeof action.default_popup === 'string' && action.default_popup
     ? action.default_popup
     : null;
-  if (popup) await readExtensionFile(directory, popup);
+  if (popup) await readResource(popup);
 
   let icon = null;
   const icons = manifest.icons && typeof manifest.icons === 'object' ? manifest.icons : {};
@@ -135,7 +153,10 @@ export default async function(projectRoot, extensionId, { includeSources = false
   }
 
   return {
-    id: extensionId,
+    id: category === 'componentextensions' ? `componentextension-${extensionId}` : extensionId,
+    directoryName: extensionId,
+    resourceCategory: category,
+    kind: category === 'componentextensions' ? 'componentextension' : 'extension',
     title: manifest.name.trim(),
     name: manifest.name.trim(),
     version: manifest.version,

@@ -7,6 +7,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { WebSocket } from 'ws';
 import { handleRequest, startFileServer } from './bridge.mjs';
+import getExtensionRuntime from './getExtensionRuntime.mjs';
+import loadExtension from './loadExtension.mjs';
+import { resolveSettingValues } from '../src/componentextensions/shared/settingValues.js';
 import { zipAndSplit } from '../componentapps/omni-archiver/zip.js';
 import buildComponentApps from '../main/vite_build.js';
 import { resolveForDisplay } from '../src/viewRuntime/paths.js';
@@ -49,8 +52,8 @@ test('executes preload and content scripts from their generated entry functions'
     }],
   }];
   const executorLiteral = `[{
-    preloads: [function(chrome) { window.__preloadRan = Boolean(chrome.runtime); }],
-    contentScripts: [function(chrome) { window.__contentScriptRan = Boolean(chrome.runtime); }],
+    preloads: [[function(chrome) { window.__preloadRan = Boolean(chrome.runtime); }]],
+    contentScripts: [[function(chrome) { window.__contentScriptRan = Boolean(chrome.runtime); }]],
   }]`;
   const script = runtimeTemplate
     .replace('__OMNI_EXTENSION_CONFIG__', JSON.stringify(extensions))
@@ -91,10 +94,10 @@ test('preserves the WebView2 chrome.webview IPC bridge when installing extension
     contentScripts: [],
   }];
   const executorLiteral = `[{
-    preloads: [function(chrome) {
+    preloads: [[function(chrome) {
       window.__webviewBridgePreserved = typeof chrome.webview?.postMessage === 'function';
       window.__testExtensionApi = chrome;
-    }],
+    }]],
     contentScripts: [],
   }]`;
   const script = runtimeTemplate
@@ -154,7 +157,7 @@ test('keeps extension page APIs scoped to that extension when others preload', a
     'utf8',
   );
   const extensions = [{
-    id: 'UnderRave_extension-6.0.0',
+    id: 'legacy-fixture',
     resourceBaseUrl: 'http://127.0.0.1:12345',
     targets: { extensions: true },
     preloads: [{ matches: ['<all_urls>'], css: [] }],
@@ -167,10 +170,10 @@ test('keeps extension page APIs scoped to that extension when others preload', a
     contentScripts: [],
   }];
   const executorLiteral = `[{
-    preloads: [function() { window.__preloadRan = true; }],
-    contentScripts: [function() { window.__contentScriptRan = true; }],
+    preloads: [[function() { window.__preloadRan = true; }]],
+    contentScripts: [[function() { window.__contentScriptRan = true; }]],
   }, {
-    preloads: [function(chrome) { window.__otherPreloadId = chrome.runtime.id; }],
+    preloads: [[function(chrome) { window.__otherPreloadId = chrome.runtime.id; }]],
     contentScripts: [],
   }]`;
   const script = runtimeTemplate
@@ -210,19 +213,20 @@ test('keeps extension page APIs scoped to that extension when others preload', a
     window,
     document,
     location: {
-      href: 'http://127.0.0.1:12345/extensions/UnderRave_extension-6.0.0/popups/context_menu/index.html',
+      href: 'http://127.0.0.1:12345/extensions/legacy-fixture/popups/context_menu/index.html',
       origin: 'http://127.0.0.1:12345',
-      pathname: '/extensions/UnderRave_extension-6.0.0/popups/context_menu/index.html',
+      pathname: '/extensions/legacy-fixture/popups/context_menu/index.html',
     },
     URL,
     console,
   });
 
-  assert.equal(window.chrome.runtime.id, 'UnderRave_extension-6.0.0');
+  assert.equal(window.chrome.runtime.id, 'legacy-fixture');
+  assert.equal(window.chrome.omniscience, undefined);
   assert.equal(window.__otherPreloadId, 'omni-theme');
   assert.equal(
     window.chrome.runtime.getURL('popups/context_menu/index.html'),
-    'http://127.0.0.1:12345/extensions/UnderRave_extension-6.0.0/popups/context_menu/index.html',
+    'http://127.0.0.1:12345/extensions/legacy-fixture/popups/context_menu/index.html',
   );
   assert.equal(window.__preloadRan, true);
   assert.equal(window.__contentScriptRan, undefined);
@@ -233,6 +237,182 @@ test('keeps extension page APIs scoped to that extension when others preload', a
     'extension_storage_set',
   ]);
   assert.ok(eventListenCalls > 0);
+});
+
+test('discovers componentextensions separately and exposes their privileged bridge', async () => {
+  const projectRoot = await mkdtemp(path.join(os.tmpdir(), 'omni-componentextension-'));
+  const directory = path.join(projectRoot, 'componentextensions', 'sample');
+  await mkdir(directory, { recursive: true });
+  await writeFile(path.join(directory, 'manifest.json'), JSON.stringify({
+    manifest_version: 3,
+    name: 'Sample componentextension',
+    version: '1.0.0',
+    action: { default_popup: 'index.html' },
+    content_scripts: [{
+      matches: ['<all_urls>'],
+      js: ['content.js', 'bundles/encrypt.js'],
+    }],
+  }));
+  await writeFile(path.join(directory, 'index.html'), '<div id="root"></div>');
+  await writeFile(path.join(directory, 'content.js'), 'window.__loaded = true;');
+  await mkdir(path.join(
+    projectRoot,
+    'public',
+    'omniscience',
+    'componentextensions',
+    'sample',
+    'bundles',
+  ), { recursive: true });
+  await writeFile(path.join(
+    projectRoot,
+    'public',
+    'omniscience',
+    'componentextensions',
+    'sample',
+    'bundles',
+    'encrypt.js',
+  ), 'window.__bundled = true;');
+
+  try {
+    const [extension] = await getExtensionRuntime(projectRoot, 'http://127.0.0.1:12345');
+    assert.equal(extension.id, 'componentextension-sample');
+    assert.equal(extension.kind, 'componentextension');
+    assert.equal(extension.resourceCategory, 'componentextensions');
+    assert.equal(extension.targets.componentextensions, true);
+    assert.equal(extension.contentScripts[0].js[0], 'window.__loaded = true;');
+    assert.equal(extension.contentScripts[0].js[1], 'window.__bundled = true;');
+
+    const runtimeTemplate = await readFile(
+      new URL('../src-tauri/src/extension-runtime.js', import.meta.url),
+      'utf8',
+    );
+    const script = runtimeTemplate
+      .replace('__OMNI_EXTENSION_CONFIG__', JSON.stringify([extension]))
+      .replace('__OMNI_EXTENSION_EXECUTORS__', '[{preloads:[function(chrome){window.__componentApi=chrome;}],contentScripts:[]}]')
+      .replace('__OMNI_EXTENSION_API_TOKEN__', '"test-token"')
+      .replace('__OMNI_TARGET__', '"componentextensions"');
+    const calls = [];
+    const window = {
+      __TAURI__: {
+        core: {
+          invoke(command, args) {
+            calls.push({ command, args });
+            return Promise.resolve(command);
+          },
+        },
+        event: { listen: async () => () => {} },
+      },
+      addEventListener() {},
+    };
+    const document = {
+      readyState: 'loading',
+      head: { appendChild() {} },
+      documentElement: {},
+      createElement: () => ({ dataset: {} }),
+      querySelector: () => null,
+      addEventListener() {},
+    };
+    vm.runInNewContext(script, {
+      window,
+      document,
+      location: {
+        href: 'http://127.0.0.1:12345/componentextensions/sample/index.html',
+        origin: 'http://127.0.0.1:12345',
+        pathname: '/componentextensions/sample/index.html',
+      },
+      URL,
+      console,
+    });
+
+    assert.equal(
+      window.chrome.runtime.getURL('icons/icon.png'),
+      'http://127.0.0.1:12345/componentextensions/sample/icons/icon.png',
+    );
+    assert.equal(typeof window.chrome.omniscience.node.request, 'function');
+    assert.equal(typeof window.chrome.omniscience.rust.invoke, 'function');
+    await window.chrome.omniscience.node.request('health');
+    await window.chrome.omniscience.rust.invoke('ping', { ok: true });
+    assert.deepEqual(calls.map(({ command }) => command), [
+      'node_request',
+      'componentextension_request',
+    ]);
+    assert.equal(JSON.stringify(calls[1].args), JSON.stringify({
+      componentextensionId: 'sample',
+      method: 'ping',
+      payload: { ok: true },
+    }));
+  } finally {
+    await rm(projectRoot, { recursive: true, force: true });
+  }
+});
+
+test('enables Omni Theme on componentextension pages', async () => {
+  const extension = await loadExtension(process.cwd(), 'omni-theme');
+  assert.equal(extension.targets.componentextensions, true);
+});
+
+test('componentextension settings use defaults without overriding saved false values', () => {
+  assert.deepEqual(
+    resolveSettingValues(
+      [
+        { key: 'encryptEnabled' },
+        { key: 'decryptEnabled' },
+        { key: 'encryptKey', type: 'string' },
+      ],
+      { encryptEnabled: false },
+      { encryptEnabled: true, decryptEnabled: true, encryptKey: 'default-key' },
+    ),
+    {
+      encryptEnabled: false,
+      decryptEnabled: true,
+      encryptKey: 'default-key',
+    },
+  );
+});
+
+test('video-tools context-menu message starts PiP for the nearest video', async () => {
+  const source = await readFile(
+    new URL('../componentextensions/video-tools/contents/video_search.js', import.meta.url),
+    'utf8',
+  );
+  let onMessage;
+  let nearestRequests = 0;
+  let otherRequests = 0;
+  const nearestVideo = {
+    tagName: 'VIDEO',
+    removeAttribute() {},
+    requestPictureInPicture: async () => { nearestRequests += 1; },
+  };
+  const otherVideo = {
+    tagName: 'VIDEO',
+    removeAttribute() {},
+    requestPictureInPicture: async () => { otherRequests += 1; },
+  };
+  const document = {
+    pictureInPictureElement: null,
+    querySelectorAll: () => [otherVideo, nearestVideo],
+    createTreeWalker: () => ({ nextNode: () => false }),
+  };
+  const window = {
+    extensionConfig: { enablePictureInPicture: true },
+    lastContextMenuTarget: nearestVideo,
+    findNearestVideo: (target) => target,
+    addEventListener() {},
+  };
+  vm.runInNewContext(source, {
+    window,
+    document,
+    Node: { ELEMENT_NODE: 1 },
+    NodeFilter: { SHOW_ELEMENT: 1, FILTER_ACCEPT: 1, FILTER_SKIP: 2 },
+    chrome: { runtime: { onMessage: { addListener: (listener) => { onMessage = listener; } } } },
+    alert: () => {},
+    console,
+  });
+
+  onMessage({ action: 'enablePip' });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(nearestRequests, 1);
+  assert.equal(otherRequests, 0);
 });
 
 test('routes callback-style message replies to their originating extension context', async () => {
@@ -247,12 +427,12 @@ test('routes callback-style message replies to their originating extension conte
     contentScripts: [],
   }];
   const executorLiteral = `[{
-    preloads: [function(chrome) {
+    preloads: [[function(chrome) {
       window.__testExtensionApi = chrome;
       chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         sendResponse({ action: message.action, tabId: sender.tab.id });
       });
-    }],
+    }]],
     contentScripts: [],
   }]`;
   const script = runtimeTemplate
@@ -277,7 +457,11 @@ test('routes callback-style message replies to their originating extension conte
         },
       },
     },
-    addEventListener() {},
+    addEventListener(name, listener) {
+      const subscribed = listeners.get(name) ?? [];
+      subscribed.push(listener);
+      listeners.set(name, subscribed);
+    },
   };
   const document = {
     readyState: 'loading',
@@ -295,15 +479,20 @@ test('routes callback-style message replies to their originating extension conte
     URL,
     console,
   });
-  listeners.get('extension-tab-message')({
-    payload: {
-      extensionId: 'runtime-test',
-      message: { action: 'ping' },
-      messageId: 'request-1',
-      responseTo: 'program-1000001',
-      sender: { tab: { id: 1000002 } },
-    },
-  });
+  for (const listener of listeners.get('__omni_extension_event__')) {
+    listener({
+      detail: {
+        name: 'extension-tab-message',
+        payload: {
+          extensionId: 'runtime-test',
+          message: { action: 'ping' },
+          messageId: 'request-1',
+          responseTo: 'program-1000001',
+          sender: { tab: { id: 1000002 } },
+        },
+      },
+    });
+  }
   await Promise.resolve();
   assert.deepEqual(JSON.parse(JSON.stringify(calls.at(-1))), {
     command: 'extension_runtime_respond_message',
@@ -318,14 +507,19 @@ test('routes callback-style message replies to their originating extension conte
   });
   const responsePromise = window.__testExtensionApi.runtime.sendMessage({ action: 'request' });
   const request = calls.at(-1);
-  listeners.get('extension-runtime-message-response')({
-    payload: {
-      extensionId: 'runtime-test',
-      messageId: request.args.messageId,
-      response: { accepted: true },
-      responseIsUndefined: false,
-    },
-  });
+  for (const listener of listeners.get('__omni_extension_event__')) {
+    listener({
+      detail: {
+        name: 'extension-runtime-message-response',
+        payload: {
+          extensionId: 'runtime-test',
+          messageId: request.args.messageId,
+          response: { accepted: true },
+          responseIsUndefined: false,
+        },
+      },
+    });
+  }
   assert.deepEqual(await responsePromise, { accepted: true });
 });
 
@@ -541,6 +735,7 @@ test('discovers Manifest V3 extensions and resolves local popup assets', async (
       webapps: true,
       componentapps: true,
       extensions: true,
+      componentextensions: false,
       shell: false,
       devtools: false,
     });

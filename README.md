@@ -84,8 +84,8 @@ areas. Target defaults are `webapps: true`, `componentapps: true`,
 enables all targets and uses `omniscience.preloads`.
 
 The app runs Manifest V3 background module scripts in a hidden, persistent
-WebView host. It provides the compatibility APIs used by the bundled
-UnderRave extension: `chrome.runtime` messaging and ports, `chrome.storage`
+WebView host. It provides the compatibility APIs used by the migrated
+UnderRave componentextensions: `chrome.runtime` messaging and ports, `chrome.storage`
 local/sync, `chrome.tabs` create/update/sendMessage/onUpdated,
 `chrome.scripting` executeScript/insertCSS, `chrome.contextMenus`, and
 `chrome.action.onClicked`. Action popups open as extension pages; actions
@@ -103,6 +103,22 @@ but receive the extension API through a private script closure instead of
 `chrome.desktopCapture`—are not implemented. Standard media APIs such as
 `getDisplayMedia()` still follow WebView2's permission and user-gesture
 requirements.
+
+## Componentextensions
+
+Manifest V3 componentextensions live in `componentextensions/<id>` and are
+discovered separately from `extensions/<id>`. They use the same extension
+manifest and Chrome compatibility APIs, but only componentextensions receive
+the additional `chrome.omniscience.node.request(method, payload)` and
+`chrome.omniscience.rust.invoke(method, payload)` bridges. Ordinary extensions
+do not receive these Node.js or Rust APIs.
+
+A componentextension can provide `backend.rs` with the same `invoke(method,
+payload) -> Result<Value, String>` signature documented for componentapp
+backends below. Its backend is compiled into the Tauri host. The encryption
+content script's npm dependencies are bundled into `bundles/encrypt.js` by
+`npm run build:project`; the checked-in source imports those packages from
+`package.json` rather than loading vendored files from a local `libs` folder.
 
 ## Componentapp backends
 
