@@ -1151,23 +1151,72 @@ export default function FileView() {
     const enabled = useSetting('desktopFiles.enabled');
     const configuredPath = useSetting('desktopFiles.path');
     const [basePath, setBasePath] = useState(null);
+    const [basePathError, setBasePathError] = useState(null);
+    const [pathRequest, setPathRequest] = useState(0);
 
     useEffect(() => {
-        if (!enabled) { setBasePath(null); return; }
-        if (configuredPath) { setBasePath(configuredPath); return; }
+        if (!enabled) {
+            setBasePath(null);
+            setBasePathError(null);
+            return;
+        }
+        if (configuredPath) {
+            setBasePath(configuredPath);
+            setBasePathError(null);
+            return;
+        }
 
         const api = window.electron_desktop_API;
-        if (!api?.getUserDirs) return;
+        if (!api?.getUserDirs) {
+            setBasePathError('Мост рабочего стола недоступен');
+            return;
+        }
 
         let cancelled = false;
-        api.getUserDirs()
-            .then((dirs) => { if (!cancelled) setBasePath(dirs?.desktop || null); })
-            .catch(() => { if (!cancelled) setBasePath(null); });
+        const resolveDesktopPath = async () => {
+            for (let attempt = 0; attempt < 3; attempt += 1) {
+                try {
+                    const dirs = await api.getUserDirs();
+                    if (cancelled) return;
+                    if (!dirs?.desktop) throw new Error('Desktop directory path is unavailable');
+                    setBasePath(dirs.desktop);
+                    setBasePathError(null);
+                    return;
+                } catch (error) {
+                    if (cancelled) return;
+                    if (attempt === 2) {
+                        console.error('[desktop] could not resolve the desktop directory:', error);
+                        setBasePath(null);
+                        setBasePathError(error?.message || 'Не удалось определить папку рабочего стола');
+                        return;
+                    }
+                    await new Promise((resolve) => setTimeout(resolve, 250 * (attempt + 1)));
+                }
+            }
+        };
+        void resolveDesktopPath();
 
         return () => { cancelled = true; };
-    }, [enabled, configuredPath]);
+    }, [enabled, configuredPath, pathRequest]);
 
-    if (!enabled || !basePath) return null;
+    if (!enabled) return null;
+    if (basePathError) {
+        return (
+            <Box sx={{ position: 'fixed', top: 80, left: 16, right: 16, zIndex: 2 }}>
+                <Alert
+                    severity="error"
+                    action={(
+                        <Button color="inherit" size="small" onClick={() => setPathRequest((request) => request + 1)}>
+                            Повторить
+                        </Button>
+                    )}
+                >
+                    {basePathError}
+                </Alert>
+            </Box>
+        );
+    }
+    if (!basePath) return null;
 
     return <FileViewInner key={basePath} basePath={basePath} />;
 }
