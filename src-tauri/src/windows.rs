@@ -179,6 +179,7 @@ pub(crate) fn build_managed_program_window<'a>(
     } else {
         builder
     };
+    let builder = builder.resizable(need_decoration);
 
     let window = match builder.build() {
         Ok(window) => window,
@@ -1287,7 +1288,7 @@ pub(crate) fn manage_program_window(
                     })
                     .map_err(|error| format!("Could not restore {label} bounds: {error}"))?;
                 window
-                    .set_resizable(label.starts_with("component-"))
+                    .set_resizable(true)
                     .map_err(|error| format!("Could not restore {label} resize state: {error}"))?;
                 app.state::<ProgramWindowRestoreBounds>()
                     .0

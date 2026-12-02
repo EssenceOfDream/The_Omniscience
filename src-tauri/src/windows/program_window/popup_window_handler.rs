@@ -104,7 +104,7 @@ pub(super) fn popup_window_handler(
                 .title(title)
                 .devtools(true)
                 .decorations(false)
-                .resizable(false)
+                .resizable(true)
                 .transparent(true)
                 .initialization_script(initialization_script)
                 .on_new_window(popup_window_handler(app.clone(), fallback_icon.clone()))

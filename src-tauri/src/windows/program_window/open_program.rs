@@ -47,7 +47,6 @@ pub(crate) fn open_extension_tab_window(
         .inner_size(1000.0, 720.0)
         .center()
         .decorations(false)
-        .resizable(false)
         .transparent(true)
         .focused(active)
         .initialization_script(initialization_script)
@@ -302,7 +301,6 @@ pub(crate) async fn open_program(
             .inner_size(width, height)
             .center()
             .decorations(false)
-            .resizable(false)
             .transparent(true)
             .initialization_script(initialization_script)
             .on_new_window(popup_window_handler(app.clone(), icon.clone()));
