@@ -3,7 +3,7 @@
   "identifier": "webapp-extension-storage",
   "description": "Allows webapp and site-opened popup windows to access extension storage.",
   "remote": {
-    "urls": ["http://*", "https://*"]
+    "urls": ["http://127.0.0.1:*", "http://*", "https://*"]
   },
   "windows": ["program-[0-9]*", "program-popup-[0-9]*", "decoration-*"],
   "permissions": ["extension-storage"]

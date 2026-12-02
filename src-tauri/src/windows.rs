@@ -66,7 +66,7 @@ use overview_window::build_overview_window;
 pub(crate) use panel_dock::{release_panel_work_area, reserve_panel_work_area, reset_panel_docks};
 #[cfg(target_os = "windows")]
 pub(crate) use primary_taskbar_height::primary_taskbar_height;
-pub(crate) use program_window::open_program;
+pub(crate) use program_window::{open_extension_tab_window, open_program};
 #[cfg(target_os = "windows")]
 pub(crate) use shell_window_layer::set_shell_window_layer;
 
@@ -132,6 +132,174 @@ fn configure_overlay_builder<'a>(
         .transparent(true)
         .shadow(false)
         .effects(window_backdrop_effects())
+}
+
+pub(crate) fn build_managed_program_window<'a>(
+    app: &AppHandle,
+    label: String,
+    builder: WebviewWindowBuilder<'a, tauri::Wry, AppHandle>,
+    title: &str,
+    icon: Option<String>,
+    need_decoration: bool,
+    active: bool,
+) -> Result<WebviewWindow, String> {
+    let root = if need_decoration {
+        let root_lbl = root_label(&label);
+        let root = build_root_window(app, &root_lbl)
+            .map_err(|error| format!("Could not create root for {label}: {error}"))?;
+        root.set_title(title)
+            .map_err(|error| format!("Could not set taskbar title for {label}: {error}"))?;
+        Some(root)
+    } else {
+        None
+    };
+
+    let underlay = if let Some(root) = root.as_ref() {
+        match build_underlay_window(app, &label, root, (0.0, 0.0, 1.0, 1.0)) {
+            Ok(underlay) => Some(underlay),
+            Err(error) => {
+                eprintln!("[underlay] could not create underlay for {label}: {error}");
+                None
+            }
+        }
+    } else {
+        None
+    };
+    let builder = if let Some(root) = root.as_ref() {
+        match builder.parent(root) {
+            Ok(builder) => builder,
+            Err(error) => {
+                close_underlay(app, &label);
+                let _ = root.close();
+                return Err(format!("Could not attach {label} to its owner: {error}"));
+            }
+        }
+    } else {
+        builder
+    };
+
+    let window = match builder.build() {
+        Ok(window) => window,
+        Err(error) => {
+            close_underlay(app, &label);
+            if let Some(root) = root.as_ref() {
+                let _ = root.close();
+            }
+            return Err(format!("Could not open {label}: {error}"));
+        }
+    };
+
+    #[cfg(target_os = "windows")]
+    if need_decoration {
+        let taskbar_window = root
+            .as_ref()
+            .ok_or_else(|| format!("Taskbar root for {label} is unavailable"))?;
+        if let Err(error) = program_taskbar::configure_program_window_taskbar(
+            app,
+            taskbar_window,
+            &label,
+            icon.as_deref(),
+        ) {
+            let _ = window.close();
+            close_underlay(app, &label);
+            let _ = taskbar_window.close();
+            return Err(error);
+        }
+        if let Err(error) = taskbar_window.set_skip_taskbar(false) {
+            let _ = window.close();
+            close_underlay(app, &label);
+            let _ = taskbar_window.close();
+            return Err(format!(
+                "Could not add {label} to the Explorer taskbar: {error}"
+            ));
+        }
+        if let Err(error) = taskbar_window.show() {
+            let _ = window.close();
+            close_underlay(app, &label);
+            let _ = taskbar_window.close();
+            return Err(format!("Could not show taskbar root for {label}: {error}"));
+        }
+        if let Err(error) = window.show() {
+            let _ = window.close();
+            close_underlay(app, &label);
+            let _ = taskbar_window.close();
+            return Err(format!("Could not show {label}: {error}"));
+        }
+        if active {
+            if let Err(error) = window.set_focus() {
+                let _ = window.close();
+                close_underlay(app, &label);
+                let _ = taskbar_window.close();
+                return Err(format!("Could not focus {label}: {error}"));
+            }
+        }
+    }
+
+    if let Some(icon) = icon {
+        app.state::<ProgramWindowIcons>()
+            .0
+            .lock()
+            .map_err(|_| "Program window icon state is unavailable".to_string())?
+            .entry(label.clone())
+            .or_insert(icon);
+    }
+
+    if need_decoration {
+        if let Err(error) = build_decoration_window(app, &label) {
+            eprintln!("[decoration] could not create decoration for {label}: {error}");
+        }
+    }
+    if underlay.is_some() {
+        if let Err(error) = underlay_bounds_monitor::start(app.clone(), label.clone()) {
+            eprintln!("[underlay] could not monitor bounds for {label}: {error}");
+        }
+    }
+
+    let app_handle = app.clone();
+    let window_label = label.clone();
+    let root_label_for_event = need_decoration.then(|| root_label(&label));
+    window.on_window_event(move |event| match event {
+        WindowEvent::Destroyed => {
+            if let Some(icons) = app_handle.try_state::<ProgramWindowIcons>() {
+                if let Ok(mut icons) = icons.0.lock() {
+                    icons.remove(&window_label);
+                }
+            }
+            if let Some(bounds) = app_handle.try_state::<ProgramWindowRestoreBounds>() {
+                if let Ok(mut bounds) = bounds.0.lock() {
+                    bounds.remove(&window_label);
+                }
+            }
+            if need_decoration {
+                close_decoration(&app_handle, &window_label);
+                close_underlay(&app_handle, &window_label);
+                if let Some(ref label) = root_label_for_event {
+                    if let Some(root) = app_handle.get_webview_window(label) {
+                        let _ = root.close();
+                    }
+                }
+            }
+            let _ = app_handle.emit("managed-windows-changed", ());
+        }
+        WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
+            if need_decoration {
+                if let Err(error) = sync_decoration_bounds(&app_handle, &window_label) {
+                    eprintln!("[decoration] sync failed for {window_label}: {error}");
+                }
+            }
+        }
+        WindowEvent::Focused(_) => {
+            if need_decoration {
+                let _ = sync_decoration_bounds(&app_handle, &window_label);
+            }
+            let _ = app_handle.emit("managed-windows-changed", ());
+        }
+        _ => {}
+    });
+
+    app.emit("managed-windows-changed", ())
+        .map_err(|error| format!("Could not notify the workspace: {error}"))?;
+    Ok(window)
 }
 
 #[tauri::command]

@@ -2,7 +2,7 @@ import { readdir } from 'node:fs/promises';
 import path from 'node:path';
 import loadExtension from './loadExtension.mjs';
 
-export default async function(projectRoot) {
+export default async function(projectRoot, resourceBaseUrl) {
   const root = path.join(projectRoot, 'extensions');
   let entries;
   try {
@@ -16,11 +16,15 @@ export default async function(projectRoot) {
   for (const entry of entries) {
     if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
     try {
-      extensions.push(await loadExtension(
+      const extension = await loadExtension(
         projectRoot,
         entry.name,
         { includeSources: true },
-      ));
+      );
+      if (resourceBaseUrl) {
+        extension.resourceBaseUrl = resourceBaseUrl.replace(/\/+$/, '');
+      }
+      extensions.push(extension);
     } catch (error) {
       console.error(`[extensions] failed to load ${entry.name}:`, error);
     }

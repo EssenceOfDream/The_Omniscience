@@ -1,0 +1,17 @@
+{
+    "enablePictureInPicture": true,
+    "enableControlsList": true,
+    "enableRemotePlayback": true,
+    "enableDefaultContextMenu": true,
+    "enableXWebkitAirplay": true,
+    "enableSiteContextMenu": true,
+    "encryptKey": "12345678",
+    "decryptKey": "12345678",
+    "encryptEnabled": false,
+    "decryptEnabled": true,
+    "protectInput": false,
+    "googleFullscreenImage": true,
+    "googleHideExtraElements": true,
+    "googleOpenImageDirectly": true,
+    "enableLayoutSwap": true
+}

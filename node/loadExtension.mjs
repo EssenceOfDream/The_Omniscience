@@ -81,7 +81,21 @@ export default async function(projectRoot, extensionId, { includeSources = false
     { supportsRunAt: true },
   );
 
+  let background = null;
+  if (manifest.background != null) {
+    const serviceWorker = manifest.background.service_worker;
+    if (typeof serviceWorker !== 'string' || !serviceWorker) {
+      throw new Error(`Extension ${extensionId} background requires a service_worker`);
+    }
+    await readExtensionFile(directory, serviceWorker);
+    background = {
+      serviceWorker,
+      type: manifest.background.type === 'module' ? 'module' : 'classic',
+    };
+  }
+
   const action = manifest.action ?? manifest.browser_action ?? {};
+  const hasAction = Boolean(manifest.action || manifest.browser_action);
   const popup = typeof action.default_popup === 'string' && action.default_popup
     ? action.default_popup
     : null;
@@ -128,6 +142,14 @@ export default async function(projectRoot, extensionId, { includeSources = false
     description: typeof manifest.description === 'string' ? manifest.description : '',
     icon,
     popup,
+    hasAction,
+    background,
+    permissions: Array.isArray(manifest.permissions)
+      ? manifest.permissions.filter((permission) => typeof permission === 'string')
+      : [],
+    hostPermissions: Array.isArray(manifest.host_permissions)
+      ? manifest.host_permissions.filter((permission) => typeof permission === 'string')
+      : [],
     targets,
     preloads: includeSources ? preloads : preloads.map(({ matches, runAt, css }) => ({
       matches, ...(runAt ? { runAt } : {}), css,

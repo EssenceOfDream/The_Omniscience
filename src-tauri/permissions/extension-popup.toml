@@ -1,4 +1,21 @@
 [[permission]]
 identifier = "extension-storage"
-description = "Allows trusted app windows, webapps, and extension popups to access extension storage."
-commands.allow = ["extension_storage_get", "extension_storage_set"]
+description = "Allows authorized extension contexts to access storage and the runtime compatibility API."
+commands.allow = [
+  "extension_storage_get",
+  "extension_storage_set",
+  "extension_runtime_send_message",
+  "extension_runtime_connect",
+  "extension_runtime_port_message",
+  "extension_runtime_disconnect",
+  "extension_runtime_respond_message",
+  "extension_tabs_create",
+  "extension_tabs_update",
+  "extension_tabs_send_message",
+  "extension_scripting_execute",
+  "extension_scripting_insert_css",
+  "extension_context_menus_get",
+  "extension_context_menus_create",
+  "extension_context_menus_remove",
+  "extension_context_menus_clicked"
+]

@@ -30,6 +30,11 @@ await Promise.all([
   mkdir(publicAssets, { recursive: true }),
   mkdir(bundledAssets, { recursive: true }),
 ]);
+const backgroundPage = path.join(scriptDir, 'extension-background.html');
+await Promise.all([
+  cp(backgroundPage, path.join(publicAssets, 'extension-background.html'), { force: true }),
+  cp(backgroundPage, path.join(bundledAssets, 'extension-background.html'), { force: true }),
+]);
 for (const directory of ['assets', 'componentapps', 'webapps', 'extensions', 'images', 'libs', 'styles']) {
   const source = path.join(buildDir, directory);
   if (!existsSync(source)) continue;

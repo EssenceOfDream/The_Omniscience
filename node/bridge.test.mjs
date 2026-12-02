@@ -55,6 +55,7 @@ test('executes preload and content scripts from their generated entry functions'
   const script = runtimeTemplate
     .replace('__OMNI_EXTENSION_CONFIG__', JSON.stringify(extensions))
     .replace('__OMNI_EXTENSION_EXECUTORS__', executorLiteral)
+    .replace('__OMNI_EXTENSION_API_TOKEN__', '"test-token"')
     .replace('__OMNI_TARGET__', '"webapps"');
   const window = { addEventListener() {} };
   const document = {
@@ -92,12 +93,14 @@ test('preserves the WebView2 chrome.webview IPC bridge when installing extension
   const executorLiteral = `[{
     preloads: [function(chrome) {
       window.__webviewBridgePreserved = typeof chrome.webview?.postMessage === 'function';
+      window.__testExtensionApi = chrome;
     }],
     contentScripts: [],
   }]`;
   const script = runtimeTemplate
     .replace('__OMNI_EXTENSION_CONFIG__', JSON.stringify(extensions))
     .replace('__OMNI_EXTENSION_EXECUTORS__', executorLiteral)
+    .replace('__OMNI_EXTENSION_API_TOKEN__', '"test-token"')
     .replace('__OMNI_TARGET__', '"webapps"');
   const postedMessages = [];
   const nativeChrome = {
@@ -138,28 +141,42 @@ test('preserves the WebView2 chrome.webview IPC bridge when installing extension
 
   assert.equal(window.chrome, nativeChrome);
   assert.equal(window.__webviewBridgePreserved, true);
-  assert.equal(await window.chrome.storage.local.get('enabled').then((value) => value.enabled), true);
+  assert.equal(
+    await window.__testExtensionApi.storage.local.get('enabled').then((value) => value.enabled),
+    true,
+  );
   assert.deepEqual(postedMessages, ['extension_storage_get']);
 });
 
-test('recognizes extension popups served from the Tauri app origin', async () => {
+test('keeps extension page APIs scoped to that extension when others preload', async () => {
   const runtimeTemplate = await readFile(
     new URL('../src-tauri/src/extension-runtime.js', import.meta.url),
     'utf8',
   );
   const extensions = [{
-    id: 'theme',
+    id: 'UnderRave_extension-6.0.0',
+    resourceBaseUrl: 'http://127.0.0.1:12345',
     targets: { extensions: true },
     preloads: [{ matches: ['<all_urls>'], css: [] }],
     contentScripts: [{ matches: ['<all_urls>'], runAt: 'document_start', css: [] }],
+  }, {
+    id: 'omni-theme',
+    resourceBaseUrl: 'http://127.0.0.1:12345',
+    targets: { extensions: true },
+    preloads: [{ matches: ['<all_urls>'], css: [] }],
+    contentScripts: [],
   }];
   const executorLiteral = `[{
     preloads: [function() { window.__preloadRan = true; }],
     contentScripts: [function() { window.__contentScriptRan = true; }],
+  }, {
+    preloads: [function(chrome) { window.__otherPreloadId = chrome.runtime.id; }],
+    contentScripts: [],
   }]`;
   const script = runtimeTemplate
     .replace('__OMNI_EXTENSION_CONFIG__', JSON.stringify(extensions))
     .replace('__OMNI_EXTENSION_EXECUTORS__', executorLiteral)
+    .replace('__OMNI_EXTENSION_API_TOKEN__', '"test-token"')
     .replace('__OMNI_TARGET__', '"extensions"');
   const ipcCalls = [];
   let eventListenCalls = 0;
@@ -193,18 +210,19 @@ test('recognizes extension popups served from the Tauri app origin', async () =>
     window,
     document,
     location: {
-      href: 'http://tauri.localhost/omniscience/extensions/theme/popup.html',
-      origin: 'http://tauri.localhost',
-      pathname: '/omniscience/extensions/theme/popup.html',
+      href: 'http://127.0.0.1:12345/extensions/UnderRave_extension-6.0.0/popups/context_menu/index.html',
+      origin: 'http://127.0.0.1:12345',
+      pathname: '/extensions/UnderRave_extension-6.0.0/popups/context_menu/index.html',
     },
     URL,
     console,
   });
 
-  assert.equal(window.chrome.runtime.id, 'theme');
+  assert.equal(window.chrome.runtime.id, 'UnderRave_extension-6.0.0');
+  assert.equal(window.__otherPreloadId, 'omni-theme');
   assert.equal(
-    window.chrome.runtime.getURL('icons/icon.png'),
-    'http://tauri.localhost/omniscience/extensions/theme/icons/icon.png',
+    window.chrome.runtime.getURL('popups/context_menu/index.html'),
+    'http://127.0.0.1:12345/extensions/UnderRave_extension-6.0.0/popups/context_menu/index.html',
   );
   assert.equal(window.__preloadRan, true);
   assert.equal(window.__contentScriptRan, undefined);
@@ -214,7 +232,176 @@ test('recognizes extension popups served from the Tauri app origin', async () =>
     'extension_storage_get',
     'extension_storage_set',
   ]);
-  assert.equal(eventListenCalls, 0);
+  assert.ok(eventListenCalls > 0);
+});
+
+test('routes callback-style message replies to their originating extension context', async () => {
+  const runtimeTemplate = await readFile(
+    new URL('../src-tauri/src/extension-runtime.js', import.meta.url),
+    'utf8',
+  );
+  const extensions = [{
+    id: 'runtime-test',
+    targets: { webapps: true },
+    preloads: [{ matches: ['<all_urls>'], css: [] }],
+    contentScripts: [],
+  }];
+  const executorLiteral = `[{
+    preloads: [function(chrome) {
+      window.__testExtensionApi = chrome;
+      chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+        sendResponse({ action: message.action, tabId: sender.tab.id });
+      });
+    }],
+    contentScripts: [],
+  }]`;
+  const script = runtimeTemplate
+    .replace('__OMNI_EXTENSION_CONFIG__', JSON.stringify(extensions))
+    .replace('__OMNI_EXTENSION_EXECUTORS__', executorLiteral)
+    .replace('__OMNI_EXTENSION_API_TOKEN__', '"test-token"')
+    .replace('__OMNI_TARGET__', '"webapps"');
+  const calls = [];
+  const listeners = new Map();
+  const window = {
+    __TAURI__: {
+      core: {
+        invoke(command, args) {
+          calls.push({ command, args });
+          return Promise.resolve();
+        },
+      },
+      event: {
+        listen(name, listener) {
+          listeners.set(name, listener);
+          return Promise.resolve(() => {});
+        },
+      },
+    },
+    addEventListener() {},
+  };
+  const document = {
+    readyState: 'loading',
+    head: { appendChild() {} },
+    documentElement: {},
+    createElement: () => ({ dataset: {} }),
+    querySelector: () => null,
+    addEventListener() {},
+  };
+
+  vm.runInNewContext(script, {
+    window,
+    document,
+    location: { href: 'https://example.com/', origin: 'https://example.com', pathname: '/' },
+    URL,
+    console,
+  });
+  listeners.get('extension-tab-message')({
+    payload: {
+      extensionId: 'runtime-test',
+      message: { action: 'ping' },
+      messageId: 'request-1',
+      responseTo: 'program-1000001',
+      sender: { tab: { id: 1000002 } },
+    },
+  });
+  await Promise.resolve();
+  assert.deepEqual(JSON.parse(JSON.stringify(calls.at(-1))), {
+    command: 'extension_runtime_respond_message',
+    args: {
+      extensionId: 'runtime-test',
+      responseTo: 'program-1000001',
+      messageId: 'request-1',
+      response: { action: 'ping', tabId: 1000002 },
+      responseIsUndefined: false,
+      apiToken: 'test-token',
+    },
+  });
+  const responsePromise = window.__testExtensionApi.runtime.sendMessage({ action: 'request' });
+  const request = calls.at(-1);
+  listeners.get('extension-runtime-message-response')({
+    payload: {
+      extensionId: 'runtime-test',
+      messageId: request.args.messageId,
+      response: { accepted: true },
+      responseIsUndefined: false,
+    },
+  });
+  assert.deepEqual(await responsePromise, { accepted: true });
+});
+
+test('starts MV3 module backgrounds with the scoped Chrome API surface', async () => {
+  const runtimeTemplate = await readFile(
+    new URL('../src-tauri/src/extension-runtime.js', import.meta.url),
+    'utf8',
+  );
+  const extensions = [{
+    id: 'legacy',
+    version: '6.0.0',
+    resourceBaseUrl: 'http://127.0.0.1:12345',
+    permissions: ['tabs', 'scripting', 'contextMenus'],
+    hostPermissions: ['<all_urls>'],
+    background: { serviceWorker: 'background.js', type: 'module' },
+    targets: { webapps: true },
+    preloads: [],
+    contentScripts: [],
+  }];
+  const script = runtimeTemplate
+    .replace('__OMNI_EXTENSION_CONFIG__', JSON.stringify(extensions))
+    .replace('__OMNI_EXTENSION_EXECUTORS__', '[{}]')
+    .replace('__OMNI_EXTENSION_API_TOKEN__', '"test-token"')
+    .replace('__OMNI_TARGET__', '"background"');
+  const calls = [];
+  const loadedScripts = [];
+  const window = {
+    __TAURI__: {
+      core: {
+        invoke(command, args) {
+          calls.push({ command, args });
+          return Promise.resolve({ id: 1000000 });
+        },
+      },
+      event: { listen: () => Promise.resolve(() => {}) },
+    },
+    addEventListener() {},
+  };
+  const document = {
+    readyState: 'complete',
+    head: {
+      appendChild(scriptElement) {
+        loadedScripts.push(scriptElement);
+      },
+    },
+    documentElement: {},
+    createElement: () => ({ dataset: {} }),
+    querySelector: () => null,
+    addEventListener() {},
+  };
+  vm.runInNewContext(script, {
+    window,
+    document,
+    location: {
+      href: 'http://127.0.0.1:12345/extension-background.html?extension=legacy',
+      origin: 'http://127.0.0.1:12345',
+      pathname: '/extension-background.html',
+    },
+    URL,
+    console,
+  });
+
+  assert.equal(loadedScripts.length, 1);
+  assert.equal(loadedScripts[0].type, 'module');
+  assert.equal(loadedScripts[0].src, 'http://127.0.0.1:12345/extensions/legacy/background.js');
+  assert.equal(window.chrome.runtime.id, 'legacy');
+  assert.equal(typeof window.chrome.tabs.create, 'function');
+  assert.equal(typeof window.chrome.scripting.executeScript, 'function');
+  assert.equal(typeof window.chrome.contextMenus.create, 'function');
+  await window.chrome.tabs.create({ url: './popups/media_mixer/viewer.html', active: true });
+  assert.equal(calls[0].command, 'extension_tabs_create');
+  assert.equal(
+    calls[0].args.url,
+    'http://127.0.0.1:12345/extensions/legacy/popups/media_mixer/viewer.html',
+  );
+  assert.equal(calls[0].args.apiToken, 'test-token');
 });
 
 test('omni-theme safely skips foreign DOM elements without inline style support', async () => {
@@ -359,6 +546,65 @@ test('discovers Manifest V3 extensions and resolves local popup assets', async (
     });
     assert.equal(runtime[0].popup, 'popup.html');
 
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('loads a legacy MV3 worker, permissions, and multiple content scripts unchanged', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'omni-legacy-extension-'));
+  const extensionDir = path.join(root, 'extensions', 'legacy-under-rave');
+  try {
+    await mkdir(extensionDir, { recursive: true });
+    await writeFile(path.join(extensionDir, 'manifest.json'), JSON.stringify({
+      manifest_version: 3,
+      name: 'Legacy extension fixture',
+      version: '6.0.0',
+      permissions: [
+        'tabs',
+        'scripting',
+        'activeTab',
+        'declarativeNetRequest',
+        'storage',
+        'contextMenus',
+        'tabCapture',
+        'desktopCapture',
+        'windows',
+        'unlimitedStorage',
+      ],
+      host_permissions: ['<all_urls>'],
+      action: {},
+      background: { service_worker: 'background.js', type: 'module' },
+      content_scripts: ['contents/one.js', 'contents/two.js', 'contents/three.js'].map((js) => ({
+        matches: ['<all_urls>'],
+        js: [js],
+        run_at: 'document_start',
+        all_frames: true,
+      })),
+    }));
+    await mkdir(path.join(extensionDir, 'contents'));
+    await writeFile(path.join(extensionDir, 'background.js'), 'export {};');
+    for (const name of ['one.js', 'two.js', 'three.js']) {
+      await writeFile(path.join(extensionDir, 'contents', name), 'window.fixtureLoaded = true;');
+    }
+
+    const runtime = await handleRequest({
+      method: 'get-extension-runtime',
+    }, {
+      projectRoot: root,
+      fileServerUrl: 'http://127.0.0.1:12345',
+    });
+    const extension = runtime.find((item) => item.id === 'legacy-under-rave');
+    assert.ok(extension);
+    assert.deepEqual(extension.background, {
+      serviceWorker: 'background.js',
+      type: 'module',
+    });
+    assert.equal(extension.contentScripts.length, 3);
+    assert.ok(extension.permissions.includes('tabs'));
+    assert.ok(extension.permissions.includes('scripting'));
+    assert.deepEqual(extension.hostPermissions, ['<all_urls>']);
+    assert.equal(extension.resourceBaseUrl, 'http://127.0.0.1:12345');
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -748,6 +994,59 @@ test('serves built app files locally without exposing files outside dist', async
     } finally {
       await new Promise((resolve, reject) => {
         server.close((error) => error ? reject(error) : resolve());
+      });
+
+      test('serves only declared extension web-accessible resources cross-origin', async () => {
+        const root = await mkdtemp(path.join(os.tmpdir(), 'omni-extension-resources-'));
+        const dist = path.join(root, 'dist');
+        const extension = path.join(dist, 'extensions', 'sample');
+        try {
+          await mkdir(extension, { recursive: true });
+          await writeFile(path.join(extension, 'manifest.json'), JSON.stringify({
+            manifest_version: 3,
+            name: 'Sample',
+            version: '1.0',
+            web_accessible_resources: [{
+              resources: ['settings.json'],
+              matches: ['https://allowed.example/*'],
+            }],
+          }));
+          await writeFile(path.join(extension, 'settings.json'), '{"enabled":true}');
+          await writeFile(path.join(extension, 'private.js'), 'window.private = true;');
+          const { server, baseUrl } = await startFileServer(dist);
+          try {
+            const allowed = await fetch(`${baseUrl}/extensions/sample/settings.json`, {
+              headers: {
+                Origin: 'https://allowed.example',
+                Referer: 'https://allowed.example/page',
+              },
+            });
+            assert.equal(allowed.status, 200);
+            assert.equal(allowed.headers.get('access-control-allow-origin'), 'https://allowed.example');
+
+            const undeclared = await fetch(`${baseUrl}/extensions/sample/private.js`, {
+              headers: {
+                Origin: 'https://allowed.example',
+                Referer: 'https://allowed.example/page',
+              },
+            });
+            assert.equal(undeclared.status, 403);
+
+            const wrongHost = await fetch(`${baseUrl}/extensions/sample/settings.json`, {
+              headers: {
+                Origin: 'https://other.example',
+                Referer: 'https://other.example/page',
+              },
+            });
+            assert.equal(wrongHost.status, 403);
+          } finally {
+            await new Promise((resolve, reject) => {
+              server.close((error) => error ? reject(error) : resolve());
+            });
+          }
+        } finally {
+          await rm(root, { recursive: true, force: true });
+        }
       });
 
       test('does not handle extension storage or theme settings now owned by Rust', async () => {

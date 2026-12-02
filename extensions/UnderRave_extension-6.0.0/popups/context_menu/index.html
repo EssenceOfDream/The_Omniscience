@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="stylesheet" href="../../index.css">
+    <title>刀口亼右户仨亼レ仨 🖱️ Контекстное меню</title>
+</head>
+<body>
+    <script src="../../navigation.js"></script>
+    <div class="page-container">
+        <h2>⚙️ Настройки контекстного меню</h2>
+
+        <div class="settings-card">
+            <div class="setting-item">
+                <input type="checkbox" id="enableDefaultContextMenuCheckbox">
+                <div>
+                    <label for="enableDefaultContextMenuCheckbox">Принудительно показывать стандартное контекстное меню</label>
+                    <div class="setting-description">
+                        Блокирует попытки сайтов отключить контекстное меню (например, в видеоплеерах).
+                        Стандартное меню будет появляться всегда.
+                    </div>
+                </div>
+            </div>
+			<div class="setting-item">
+                <input type="checkbox" id="enableSiteContextMenuCheckbox">
+                <div>
+                    <label for="enableSiteContextMenuCheckbox">Показывать пункт «Показать оригинальное меню сайта»</label>
+                    <div class="setting-description">
+                        Добавляет пункт, открывающий контекстное меню сайта, будто пункт выше выключен.
+                    </div>
+                </div>
+            </div>
+            <div class="setting-item">
+                <input type="checkbox" id="enablePictureInPictureCheckbox">
+                <div>
+                    <label for="enablePictureInPictureCheckbox">Показывать пункт «Включить режим картинка в картинке»</label>
+                    <div class="setting-description">
+                        Добавляет в контекстное меню пункт для запуска PiP для ближайшего видео.
+                        Работает на любых сайтах, даже если видео спрятано в теневом DOM.
+                    </div>
+                </div>
+            </div>
+            <div class="setting-item">
+                <input type="checkbox" id="enableLayoutSwapCheckbox">
+                <div>
+                    <label for="enableLayoutSwapCheckbox">Показывать пункт «Поменять раскладку»</label>
+                    <div class="setting-description">
+                        Добавляет в контекстное меню пункт для смены раскладки выделенного текста (русская ↔ английская).
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="note">
+            <strong>ℹ️ Примечание:</strong> Изменения вступают сразу после переключения чекбоксов.
+            Для применения на уже открытых страницах может потребоваться их перезагрузка.
+        </div>
+    </div>
+
+    <script src="index.js"></script>
+</body>
+</html>

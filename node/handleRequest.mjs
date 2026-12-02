@@ -18,7 +18,7 @@ export default async function (request, context) {
     };
   }
   if (request?.method === 'get-extension-runtime') {
-    return getExtensionRuntime(projectRoot);
+    return getExtensionRuntime(projectRoot, context?.fileServerUrl);
   }
   if (request?.method === 'componentapp-ipc') {
     return invokeComponentappIpc(request.payload, context);

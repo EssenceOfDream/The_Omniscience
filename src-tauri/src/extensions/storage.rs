@@ -9,7 +9,15 @@ use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 
 use crate::state::ThemeSettingsState;
 
-use super::validate_extension_storage_window;
+use super::{ExtensionApiToken, validate_extension_storage_window};
+
+fn validate_api_token(token: &str, expected: &ExtensionApiToken) -> Result<(), String> {
+    if token == expected.0 {
+        Ok(())
+    } else {
+        Err("Extension API request is not authorized".to_string())
+    }
+}
 
 fn storage_directory() -> Result<PathBuf, String> {
     if let Some(app_data) = std::env::var_os("APPDATA").filter(|value| !value.is_empty()) {
@@ -79,18 +87,33 @@ fn validate_extension_manifest(extension_root: &Path, extension_id: &str) -> Res
     Ok(())
 }
 
-fn storage_file(storage_root: &Path, extension_id: &str) -> Result<PathBuf, String> {
+fn validate_storage_area(area: &str) -> Result<(), String> {
+    if matches!(area, "local" | "sync") {
+        Ok(())
+    } else {
+        Err("Invalid extension storage area".to_string())
+    }
+}
+
+fn storage_file(storage_root: &Path, extension_id: &str, area: &str) -> Result<PathBuf, String> {
     validate_extension_id(extension_id)?;
-    Ok(storage_root.join(format!("{extension_id}.json")))
+    validate_storage_area(area)?;
+    let filename = if area == "local" {
+        format!("{extension_id}.json")
+    } else {
+        format!("{extension_id}.{area}.json")
+    };
+    Ok(storage_root.join(filename))
 }
 
 fn read_values(
     extension_root: &Path,
     storage_root: &Path,
     extension_id: &str,
+    area: &str,
 ) -> Result<Value, String> {
     validate_extension_manifest(extension_root, extension_id)?;
-    let file = storage_file(storage_root, extension_id)?;
+    let file = storage_file(storage_root, extension_id, area)?;
     let contents = match fs::read(&file) {
         Ok(contents) => contents,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -162,6 +185,7 @@ fn write_values(
     extension_root: &Path,
     storage_root: &Path,
     extension_id: &str,
+    area: &str,
     items: Value,
     remove_keys: Vec<String>,
     clear: bool,
@@ -169,7 +193,7 @@ fn write_values(
     if !items.is_object() {
         return Err("Extension storage items must be an object".to_string());
     }
-    let old_values = read_values(extension_root, storage_root, extension_id)?;
+    let old_values = read_values(extension_root, storage_root, extension_id, area)?;
     let old_object = old_values
         .as_object()
         .ok_or_else(|| format!("Invalid stored data for extension {extension_id}"))?;
@@ -212,7 +236,7 @@ fn write_values(
         changes.insert(key, Value::Object(change));
     }
 
-    let storage_file = storage_file(storage_root, extension_id)?;
+    let storage_file = storage_file(storage_root, extension_id, area)?;
     fs::create_dir_all(storage_root)
         .map_err(|error| format!("Could not create extension storage directory: {error}"))?;
     let serialized = serde_json::to_vec(&Value::Object(new_values.clone()))
@@ -229,21 +253,26 @@ pub(crate) fn read_extension_storage_for_app(
 ) -> Result<Value, String> {
     let extension_root = crate::node::runtime_root(app)?;
     let storage_root = storage_directory()?;
-    read_values(&extension_root, &storage_root, extension_id)
+    read_values(&extension_root, &storage_root, extension_id, "local")
 }
 
 #[tauri::command]
 pub(crate) async fn extension_storage_get(
     app: AppHandle,
     window: WebviewWindow,
+    token: State<'_, ExtensionApiToken>,
     extension_id: String,
     keys: Option<Value>,
+    area: Option<String>,
+    api_token: String,
 ) -> Result<Value, String> {
+    validate_api_token(&api_token, &token)?;
     validate_extension_storage_window(&window, &extension_id)?;
     let extension_root = crate::node::runtime_root(&app)?;
     let storage_root = storage_directory()?;
+    let area = area.unwrap_or_else(|| "local".to_string());
     tauri::async_runtime::spawn_blocking(move || {
-        let values = read_values(&extension_root, &storage_root, &extension_id)?;
+        let values = read_values(&extension_root, &storage_root, &extension_id, &area)?;
         select_values(&values, keys.as_ref())
     })
     .await
@@ -254,21 +283,28 @@ pub(crate) async fn extension_storage_get(
 pub(crate) async fn extension_storage_set(
     app: AppHandle,
     window: WebviewWindow,
+    token: State<'_, ExtensionApiToken>,
     theme_state: State<'_, ThemeSettingsState>,
     extension_id: String,
     items: Value,
     remove_keys: Option<Vec<String>>,
     clear: Option<bool>,
+    area: Option<String>,
+    api_token: String,
 ) -> Result<(), String> {
+    validate_api_token(&api_token, &token)?;
     validate_extension_storage_window(&window, &extension_id)?;
     let extension_root = crate::node::runtime_root(&app)?;
     let storage_root = storage_directory()?;
     let id = extension_id.clone();
+    let area = area.unwrap_or_else(|| "local".to_string());
+    let event_area = area.clone();
     let (changes, stored_values) = tauri::async_runtime::spawn_blocking(move || {
         write_values(
             &extension_root,
             &storage_root,
             &id,
+            &area,
             items,
             remove_keys.unwrap_or_default(),
             clear.unwrap_or(false),
@@ -277,7 +313,7 @@ pub(crate) async fn extension_storage_set(
     .await
     .map_err(|error| format!("Extension storage write task failed: {error}"))??;
 
-    if extension_id == "omni-theme" {
+    if extension_id == "omni-theme" && event_area == "local" {
         let settings = crate::theme::normalize_theme_settings(&stored_values)?;
         *theme_state
             .0
@@ -285,21 +321,20 @@ pub(crate) async fn extension_storage_set(
             .map_err(|_| "Omni Theme settings lock is unavailable".to_string())? = settings;
     }
 
-    let payload = json!({ "extensionId": extension_id, "changes": changes });
-    app.emit("extension-storage-changed", payload.clone())
-        .map_err(|error| format!("Could not notify extensions about storage changes: {error}"))?;
-    let payload = serde_json::to_string(&payload)
-        .map_err(|error| format!("Could not encode extension storage changes: {error}"))?;
-    let script = format!(
-        "window.dispatchEvent(new CustomEvent('__omniscience_extension_storage_changed__',{{detail:{payload}}}));"
-    );
-    for (label, popup) in app.webview_windows() {
-        if label.starts_with("program-") {
-            if let Err(error) = popup.eval(&script) {
-                eprintln!(
-                    "[extensions] could not notify program window {label} about storage changes: {error}"
-                );
-            }
+    let changed_keys = changes
+        .as_object()
+        .map(|changes| changes.keys().cloned().collect::<Vec<_>>())
+        .unwrap_or_default();
+    let payload = json!({
+        "extensionId": extension_id,
+        "area": event_area,
+        "keys": changed_keys,
+    });
+    for (label, webview) in app.webview_windows() {
+        if let Err(error) = webview.emit("extension-storage-changed", payload.clone()) {
+            eprintln!(
+                "[extensions] could not notify webview {label} about storage changes: {error}"
+            );
         }
     }
     Ok(())
@@ -307,7 +342,10 @@ pub(crate) async fn extension_storage_set(
 
 #[cfg(test)]
 mod tests {
-    use super::{select_values, validate_extension_id, write_values};
+    use super::{
+        read_values, select_values, validate_api_token, validate_extension_id, write_values,
+    };
+    use crate::extensions::ExtensionApiToken;
     use serde_json::{Value, json};
     use std::{
         fs,
@@ -315,6 +353,13 @@ mod tests {
     };
 
     static TEST_ID: AtomicU64 = AtomicU64::new(0);
+
+    #[test]
+    fn extension_api_token_validation_rejects_mismatches() {
+        let expected = ExtensionApiToken("test-token".to_string());
+        assert!(validate_api_token("test-token", &expected).is_ok());
+        assert!(validate_api_token("wrong-token", &expected).is_err());
+    }
 
     #[test]
     fn extension_storage_preserves_get_fallback_and_set_remove_clear_semantics() {
@@ -337,6 +382,7 @@ mod tests {
             &extension_root,
             &storage_root,
             "sample",
+            "local",
             json!({"enabled": true, "count": 2}),
             Vec::new(),
             false,
@@ -362,6 +408,7 @@ mod tests {
             &extension_root,
             &storage_root,
             "sample",
+            "local",
             json!({"count": 3}),
             vec!["enabled".to_string()],
             false,
@@ -380,6 +427,7 @@ mod tests {
             &extension_root,
             &storage_root,
             "sample",
+            "local",
             json!({}),
             Vec::new(),
             true,
@@ -387,6 +435,22 @@ mod tests {
         .unwrap();
         assert_eq!(changes, json!({"count": {"oldValue": 3}}));
         assert_eq!(values, json!({}));
+
+        let (_, sync_values) = write_values(
+            &extension_root,
+            &storage_root,
+            "sample",
+            "sync",
+            json!({"enabled": true}),
+            Vec::new(),
+            false,
+        )
+        .unwrap();
+        assert_eq!(sync_values, json!({"enabled": true}));
+        assert_eq!(
+            read_values(&extension_root, &storage_root, "sample", "local").unwrap(),
+            json!({})
+        );
         fs::remove_dir_all(root).unwrap();
     }
 

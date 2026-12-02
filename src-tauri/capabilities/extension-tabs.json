@@ -1,0 +1,14 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "extension-tabs",
+  "description": "Tauri APIs for tabs created by the extension runtime",
+  "remote": {
+    "urls": ["http://127.0.0.1:*", "http://*", "https://*"]
+  },
+  "windows": ["program-1000000*"],
+  "permissions": [
+    "extension-storage",
+    "core:event:allow-listen",
+    "core:webview:allow-internal-toggle-devtools"
+  ]
+}

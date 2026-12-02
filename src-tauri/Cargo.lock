@@ -17,6 +17,7 @@ dependencies = [
  "tauri-plugin-dialog",
  "tauri-plugin-opener",
  "trash",
+ "uuid",
  "windows",
  "windows-core",
  "zip",

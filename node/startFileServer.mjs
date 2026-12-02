@@ -1,8 +1,56 @@
 import { createReadStream } from 'node:fs';
 import { createServer } from 'node:http';
-import { stat } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import contentTypes from './contentTypes.mjs';
+
+function patternMatches(pattern, url) {
+  if (pattern === '<all_urls>') {
+    return ['http:', 'https:'].includes(url.protocol);
+  }
+  const match = pattern.match(/^([^:]+):\/\/([^/]+)(\/.*)$/);
+  if (!match) return false;
+  const schemeMatches = match[1] === '*'
+    ? ['http:', 'https:'].includes(url.protocol)
+    : url.protocol === `${match[1]}:`;
+  if (!schemeMatches) return false;
+  const host = match[2].toLowerCase();
+  const hostname = url.hostname.toLowerCase();
+  if (host !== '*' && host.startsWith('*.')) {
+    const suffix = host.slice(2);
+    if (hostname !== suffix && !hostname.endsWith(`.${suffix}`)) return false;
+  } else if (host !== '*' && hostname !== host) {
+    return false;
+  }
+  const pathPattern = new RegExp(
+    `^${match[3].replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')}$`,
+  );
+  return pathPattern.test(url.pathname);
+}
+
+async function isWebAccessibleResource(distRoot, pathname, pageUrl) {
+  const resourceMatch = pathname.match(/^\/extensions\/([^/]+)\/(.+)$/);
+  if (!resourceMatch) return false;
+  let manifest;
+  try {
+    manifest = JSON.parse(await readFile(
+      path.join(distRoot, 'extensions', resourceMatch[1], 'manifest.json'),
+      'utf8',
+    ));
+  } catch {
+    return false;
+  }
+  return (manifest.web_accessible_resources || []).some((entry) => {
+    if (!Array.isArray(entry.resources) || !Array.isArray(entry.matches)) return false;
+    const resourceAllowed = entry.resources.some((resource) => {
+      const regex = new RegExp(
+        `^${resource.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')}$`,
+      );
+      return regex.test(resourceMatch[2]);
+    });
+    return resourceAllowed && entry.matches.some((pattern) => patternMatches(pattern, pageUrl));
+  });
+}
 
 export default async function (distRoot) {
   const server = createServer(async (request, response) => {
@@ -17,6 +65,35 @@ export default async function (distRoot) {
     } catch {
       response.writeHead(400).end('Invalid URL');
       return;
+    }
+
+    const origin = request.headers.origin;
+    const referer = request.headers.referer;
+    let requestOrigin = origin;
+    if (!requestOrigin && referer) {
+      try {
+        requestOrigin = new URL(referer).origin;
+      } catch {
+        response.writeHead(403).end('Invalid extension resource referrer');
+        return;
+      }
+    }
+    const serverOrigin = `http://${request.headers.host}`;
+    const corsHeaders = {};
+    if (requestOrigin && requestOrigin !== serverOrigin) {
+      let pageUrl;
+      try {
+        pageUrl = new URL(referer || `${requestOrigin}/`);
+      } catch {
+        response.writeHead(403).end('Extension resource is not web accessible');
+        return;
+      }
+      if (!(await isWebAccessibleResource(distRoot, pathname, pageUrl))) {
+        response.writeHead(403).end('Extension resource is not web accessible');
+        return;
+      }
+      corsHeaders['Access-Control-Allow-Origin'] = requestOrigin;
+      corsHeaders.Vary = 'Origin';
     }
 
     const filePath = path.resolve(distRoot, `.${pathname}`);
@@ -40,6 +117,7 @@ export default async function (distRoot) {
         'Content-Type': contentTypes.get(path.extname(filePath).toLowerCase())
           || 'application/octet-stream',
         'X-Content-Type-Options': 'nosniff',
+        ...corsHeaders,
       });
       if (request.method === 'HEAD') {
         response.end();

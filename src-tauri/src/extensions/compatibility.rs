@@ -1,0 +1,687 @@
+use std::{
+    collections::HashMap,
+    sync::atomic::{AtomicU64, Ordering},
+};
+
+use serde_json::{Value, json};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
+
+use super::{
+    ExtensionApiToken, ExtensionContextMenus, ExtensionPorts, ExtensionRuntime,
+    extension_background_window_label,
+};
+
+static NEXT_EXTENSION_TAB_ID: AtomicU64 = AtomicU64::new(1_000_000);
+
+fn validate_api_token(token: &str, expected: &ExtensionApiToken) -> Result<(), String> {
+    if token == expected.0 {
+        Ok(())
+    } else {
+        Err("Extension API request is not authorized".to_string())
+    }
+}
+
+fn extension_exists(runtime: &ExtensionRuntime, extension_id: &str) -> bool {
+    runtime.0.as_array().is_some_and(|extensions| {
+        extensions
+            .iter()
+            .any(|extension| extension.get("id").and_then(Value::as_str) == Some(extension_id))
+    })
+}
+
+fn extension_has_permission(
+    runtime: &ExtensionRuntime,
+    extension_id: &str,
+    permission: &str,
+) -> bool {
+    runtime
+        .0
+        .as_array()
+        .and_then(|extensions| {
+            extensions
+                .iter()
+                .find(|extension| extension.get("id").and_then(Value::as_str) == Some(extension_id))
+        })
+        .and_then(|extension| extension.get("permissions"))
+        .and_then(Value::as_array)
+        .is_some_and(|permissions| {
+            permissions
+                .iter()
+                .any(|entry| entry.as_str() == Some(permission))
+        })
+}
+
+fn require_extension_permission(
+    runtime: &ExtensionRuntime,
+    extension_id: &str,
+    permission: &str,
+) -> Result<(), String> {
+    if !extension_exists(runtime, extension_id) {
+        return Err(format!("Extension {extension_id} is unavailable"));
+    }
+    if !extension_has_permission(runtime, extension_id, permission) {
+        return Err(format!(
+            "Extension {extension_id} has not requested the {permission} permission"
+        ));
+    }
+    Ok(())
+}
+
+fn glob_matches(pattern: &str, value: &str) -> bool {
+    let mut remaining = value;
+    for (index, part) in pattern.split('*').enumerate() {
+        if part.is_empty() {
+            continue;
+        }
+        let Some(position) = remaining.find(part) else {
+            return false;
+        };
+        if index == 0 && !pattern.starts_with('*') && position != 0 {
+            return false;
+        }
+        remaining = &remaining[position + part.len()..];
+    }
+    pattern.ends_with('*') || remaining.is_empty()
+}
+
+fn extension_has_host_permission(
+    runtime: &ExtensionRuntime,
+    extension_id: &str,
+    url: &tauri::Url,
+) -> bool {
+    let Some(extension) = runtime.0.as_array().and_then(|extensions| {
+        extensions
+            .iter()
+            .find(|extension| extension.get("id").and_then(Value::as_str) == Some(extension_id))
+    }) else {
+        return false;
+    };
+    extension
+        .get("hostPermissions")
+        .and_then(Value::as_array)
+        .is_some_and(|patterns| {
+            patterns.iter().filter_map(Value::as_str).any(|pattern| {
+                if pattern == "<all_urls>" {
+                    return matches!(url.scheme(), "http" | "https" | "file" | "ftp");
+                }
+                let Some((scheme_pattern, rest)) = pattern.split_once("://") else {
+                    return false;
+                };
+                let Some((host_pattern, path_pattern)) = rest.split_once('/') else {
+                    return false;
+                };
+                let scheme_matches = scheme_pattern == "*"
+                    && matches!(url.scheme(), "http" | "https")
+                    || scheme_pattern == url.scheme();
+                if !scheme_matches {
+                    return false;
+                }
+                let hostname = url.host_str().unwrap_or_default().to_ascii_lowercase();
+                let host_pattern = host_pattern.to_ascii_lowercase();
+                let host_matches = if host_pattern == "*" {
+                    true
+                } else if let Some(suffix) = host_pattern.strip_prefix("*.") {
+                    hostname == suffix || hostname.ends_with(&format!(".{suffix}"))
+                } else {
+                    hostname == host_pattern
+                };
+                host_matches && glob_matches(&format!("/{path_pattern}"), url.path())
+            })
+        })
+}
+
+fn require_host_permission(
+    runtime: &ExtensionRuntime,
+    extension_id: &str,
+    url: &tauri::Url,
+) -> Result<(), String> {
+    if extension_has_host_permission(runtime, extension_id, url) {
+        Ok(())
+    } else {
+        Err(format!(
+            "Extension {extension_id} does not have host access to {url}"
+        ))
+    }
+}
+
+fn port_key(extension_id: &str, port_id: &str) -> String {
+    format!("{extension_id}:{port_id}")
+}
+
+fn numeric_tab_id(label: &str) -> Option<u64> {
+    label.strip_prefix("program-")?.parse().ok()
+}
+
+#[tauri::command]
+pub(crate) async fn extension_runtime_send_message(
+    app: AppHandle,
+    window: WebviewWindow,
+    token: State<'_, ExtensionApiToken>,
+    runtime: State<'_, ExtensionRuntime>,
+    extension_id: String,
+    message: Value,
+    message_id: String,
+    api_token: String,
+) -> Result<(), String> {
+    validate_api_token(&api_token, &token)?;
+    if !extension_exists(&runtime, &extension_id) {
+        return Err(format!("Extension {extension_id} is unavailable"));
+    }
+    let background = extension_background_window_label(&extension_id);
+    let sender = json!({
+        "tab": numeric_tab_id(window.label()).map(|id| json!({"id": id})),
+    });
+    app.emit_to(
+        &background,
+        "extension-runtime-message",
+        json!({
+            "extensionId": extension_id,
+            "message": message,
+            "messageId": message_id,
+            "responseTo": window.label(),
+            "sender": sender,
+        }),
+    )
+    .map_err(|error| format!("Could not send message to extension background: {error}"))
+}
+
+#[tauri::command]
+pub(crate) async fn extension_runtime_respond_message(
+    app: AppHandle,
+    window: WebviewWindow,
+    token: State<'_, ExtensionApiToken>,
+    runtime: State<'_, ExtensionRuntime>,
+    extension_id: String,
+    response_to: String,
+    message_id: String,
+    response: Value,
+    response_is_undefined: bool,
+    api_token: String,
+) -> Result<(), String> {
+    validate_api_token(&api_token, &token)?;
+    if !extension_exists(&runtime, &extension_id) {
+        return Err(format!("Extension {extension_id} is unavailable"));
+    }
+    if !window.label().starts_with("program-") {
+        return Err(
+            "Extension message responses are only available to program windows".to_string(),
+        );
+    }
+    let target = app
+        .get_webview_window(&response_to)
+        .ok_or_else(|| "Extension message sender is no longer available".to_string())?;
+    if !target.label().starts_with("program-") {
+        return Err("Extension message responses can only target program windows".to_string());
+    }
+    app.emit_to(
+        &response_to,
+        "extension-runtime-message-response",
+        json!({
+            "extensionId": extension_id,
+            "messageId": message_id,
+            "response": response,
+            "responseIsUndefined": response_is_undefined,
+        }),
+    )
+    .map_err(|error| format!("Could not return extension message response: {error}"))
+}
+
+#[tauri::command]
+pub(crate) async fn extension_tabs_create(
+    app: AppHandle,
+    token: State<'_, ExtensionApiToken>,
+    runtime: State<'_, ExtensionRuntime>,
+    extension_id: String,
+    url: String,
+    active: Option<bool>,
+    api_token: String,
+) -> Result<Value, String> {
+    validate_api_token(&api_token, &token)?;
+    require_extension_permission(&runtime, &extension_id, "tabs")?;
+    let url =
+        tauri::Url::parse(&url).map_err(|error| format!("Invalid extension tab URL: {error}"))?;
+    if !matches!(url.scheme(), "http" | "https") {
+        return Err("Extension tabs can only navigate to HTTP or HTTPS URLs".to_string());
+    }
+    let id = NEXT_EXTENSION_TAB_ID.fetch_add(1, Ordering::Relaxed);
+    let active = active.unwrap_or(true);
+    let icon = runtime
+        .0
+        .as_array()
+        .and_then(|extensions| {
+            extensions.iter().find(|extension| {
+                extension.get("id").and_then(Value::as_str) == Some(&extension_id)
+            })
+        })
+        .and_then(|extension| extension.get("icon"))
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    crate::windows::open_extension_tab_window(&app, id, url.clone(), active, icon)?;
+    Ok(json!({
+        "id": id,
+        "url": url.as_str(),
+        "active": active,
+        "status": "loading",
+    }))
+}
+
+#[tauri::command]
+pub(crate) async fn extension_tabs_update(
+    app: AppHandle,
+    token: State<'_, ExtensionApiToken>,
+    runtime: State<'_, ExtensionRuntime>,
+    extension_id: String,
+    tab_id: u64,
+    active: Option<bool>,
+    api_token: String,
+) -> Result<Value, String> {
+    validate_api_token(&api_token, &token)?;
+    require_extension_permission(&runtime, &extension_id, "tabs")?;
+    let window = app
+        .get_webview_window(&format!("program-{tab_id}"))
+        .ok_or_else(|| format!("Extension tab {tab_id} does not exist"))?;
+    if active.unwrap_or(false) {
+        window
+            .set_focus()
+            .map_err(|error| format!("Could not activate extension tab {tab_id}: {error}"))?;
+    }
+    let url = window
+        .url()
+        .map_err(|error| format!("Could not read extension tab URL: {error}"))?;
+    Ok(json!({ "id": tab_id, "url": url.as_str(), "active": active.unwrap_or(false) }))
+}
+
+#[tauri::command]
+pub(crate) async fn extension_tabs_send_message(
+    app: AppHandle,
+    window: WebviewWindow,
+    token: State<'_, ExtensionApiToken>,
+    runtime: State<'_, ExtensionRuntime>,
+    extension_id: String,
+    tab_id: u64,
+    message: Value,
+    message_id: String,
+    frame_id: Option<u64>,
+    api_token: String,
+) -> Result<(), String> {
+    validate_api_token(&api_token, &token)?;
+    require_extension_permission(&runtime, &extension_id, "tabs")?;
+    let label = format!("program-{tab_id}");
+    let target = app
+        .get_webview_window(&label)
+        .ok_or_else(|| format!("Extension tab {tab_id} does not exist"))?;
+    let target_url = target
+        .url()
+        .map_err(|error| format!("Could not read extension tab URL: {error}"))?;
+    require_host_permission(&runtime, &extension_id, &target_url)?;
+    app.emit_to(
+        &label,
+        "extension-tab-message",
+        json!({
+            "extensionId": extension_id,
+            "message": message,
+            "messageId": message_id,
+            "responseTo": window.label(),
+            "frameId": frame_id,
+            "sender": { "tab": { "id": tab_id } },
+        }),
+    )
+    .map_err(|error| format!("Could not send message to extension tab {tab_id}: {error}"))
+}
+
+#[tauri::command]
+pub(crate) async fn extension_scripting_execute(
+    app: AppHandle,
+    token: State<'_, ExtensionApiToken>,
+    runtime: State<'_, ExtensionRuntime>,
+    extension_id: String,
+    tab_id: u64,
+    function_source: String,
+    args: Option<Vec<Value>>,
+    api_token: String,
+) -> Result<Value, String> {
+    validate_api_token(&api_token, &token)?;
+    require_extension_permission(&runtime, &extension_id, "scripting")?;
+    let window = app
+        .get_webview_window(&format!("program-{tab_id}"))
+        .ok_or_else(|| format!("Extension tab {tab_id} does not exist"))?;
+    let url = window
+        .url()
+        .map_err(|error| format!("Could not read extension tab URL: {error}"))?;
+    require_host_permission(&runtime, &extension_id, &url)?;
+    let args = serde_json::to_string(&args.unwrap_or_default())
+        .map_err(|error| format!("Could not encode script arguments: {error}"))?;
+    let script = format!("(()=>{{const fn=({function_source});return fn(...{args});}})()");
+    window
+        .eval(&format!(
+            "window.__omni_extension_script_result__={script};"
+        ))
+        .map_err(|error| format!("Could not execute extension script: {error}"))?;
+    Ok(json!([]))
+}
+
+#[tauri::command]
+pub(crate) async fn extension_scripting_insert_css(
+    app: AppHandle,
+    token: State<'_, ExtensionApiToken>,
+    runtime: State<'_, ExtensionRuntime>,
+    extension_id: String,
+    tab_id: u64,
+    css: String,
+    api_token: String,
+) -> Result<(), String> {
+    validate_api_token(&api_token, &token)?;
+    require_extension_permission(&runtime, &extension_id, "scripting")?;
+    let window = app
+        .get_webview_window(&format!("program-{tab_id}"))
+        .ok_or_else(|| format!("Extension tab {tab_id} does not exist"))?;
+    let url = window
+        .url()
+        .map_err(|error| format!("Could not read extension tab URL: {error}"))?;
+    require_host_permission(&runtime, &extension_id, &url)?;
+    let css = serde_json::to_string(&css)
+        .map_err(|error| format!("Could not encode extension CSS: {error}"))?;
+    let extension_id = serde_json::to_string(&extension_id)
+        .map_err(|error| format!("Could not encode extension id: {error}"))?;
+    window
+        .eval(&format!(
+            "(()=>{{const style=document.createElement('style');style.dataset.omniExtension={extension_id};style.textContent={css};(document.head||document.documentElement).appendChild(style);}})();",
+        ))
+        .map_err(|error| format!("Could not insert extension CSS: {error}"))
+}
+
+#[tauri::command]
+pub(crate) async fn extension_context_menus_get(
+    token: State<'_, ExtensionApiToken>,
+    runtime: State<'_, ExtensionRuntime>,
+    menus: State<'_, ExtensionContextMenus>,
+    extension_id: String,
+    api_token: String,
+) -> Result<Vec<Value>, String> {
+    validate_api_token(&api_token, &token)?;
+    require_extension_permission(&runtime, &extension_id, "contextMenus")?;
+    let menus = menus
+        .0
+        .lock()
+        .map_err(|_| "Extension context menu state is unavailable".to_string())?;
+    Ok(menus.get(&extension_id).cloned().unwrap_or_default())
+}
+
+#[tauri::command]
+pub(crate) async fn extension_context_menus_create(
+    app: AppHandle,
+    token: State<'_, ExtensionApiToken>,
+    runtime: State<'_, ExtensionRuntime>,
+    menus: State<'_, ExtensionContextMenus>,
+    extension_id: String,
+    item: Value,
+    api_token: String,
+) -> Result<(), String> {
+    validate_api_token(&api_token, &token)?;
+    require_extension_permission(&runtime, &extension_id, "contextMenus")?;
+    let id = item
+        .get("id")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "Extension context menu items require an id".to_string())?;
+    if item.get("title").and_then(Value::as_str).is_none() {
+        return Err("Extension context menu items require a title".to_string());
+    }
+    let mut menus = menus
+        .0
+        .lock()
+        .map_err(|_| "Extension context menu state is unavailable".to_string())?;
+    let items = menus.entry(extension_id.clone()).or_default();
+    if let Some(existing) = items
+        .iter_mut()
+        .find(|existing| existing.get("id").and_then(Value::as_str) == Some(id))
+    {
+        *existing = item;
+    } else {
+        items.push(item);
+    }
+    app.emit(
+        "extension-context-menus-changed",
+        json!({ "extensionId": extension_id }),
+    )
+    .map_err(|error| format!("Could not update extension context menus: {error}"))
+}
+
+#[tauri::command]
+pub(crate) async fn extension_context_menus_remove(
+    app: AppHandle,
+    token: State<'_, ExtensionApiToken>,
+    runtime: State<'_, ExtensionRuntime>,
+    menus: State<'_, ExtensionContextMenus>,
+    extension_id: String,
+    item_id: String,
+    api_token: String,
+) -> Result<(), String> {
+    validate_api_token(&api_token, &token)?;
+    require_extension_permission(&runtime, &extension_id, "contextMenus")?;
+    let mut menus = menus
+        .0
+        .lock()
+        .map_err(|_| "Extension context menu state is unavailable".to_string())?;
+    if let Some(items) = menus.get_mut(&extension_id) {
+        items.retain(|item| item.get("id").and_then(Value::as_str) != Some(item_id.as_str()));
+    }
+    app.emit(
+        "extension-context-menus-changed",
+        json!({ "extensionId": extension_id }),
+    )
+    .map_err(|error| format!("Could not update extension context menus: {error}"))
+}
+
+#[tauri::command]
+pub(crate) async fn extension_context_menus_clicked(
+    app: AppHandle,
+    window: WebviewWindow,
+    token: State<'_, ExtensionApiToken>,
+    runtime: State<'_, ExtensionRuntime>,
+    extension_id: String,
+    info: Value,
+    api_token: String,
+) -> Result<(), String> {
+    validate_api_token(&api_token, &token)?;
+    require_extension_permission(&runtime, &extension_id, "contextMenus")?;
+    let background = extension_background_window_label(&extension_id);
+    let tab = numeric_tab_id(window.label()).map(|id| json!({ "id": id }));
+    app.emit_to(
+        &background,
+        "extension-context-menu-clicked",
+        json!({ "extensionId": extension_id, "info": info, "tab": tab }),
+    )
+    .map_err(|error| format!("Could not dispatch extension context menu click: {error}"))
+}
+
+#[tauri::command]
+pub(crate) async fn extension_runtime_connect(
+    app: AppHandle,
+    window: WebviewWindow,
+    token: State<'_, ExtensionApiToken>,
+    runtime: State<'_, ExtensionRuntime>,
+    ports: State<'_, ExtensionPorts>,
+    extension_id: String,
+    port_id: String,
+    name: String,
+    api_token: String,
+) -> Result<(), String> {
+    validate_api_token(&api_token, &token)?;
+    if !extension_exists(&runtime, &extension_id) {
+        return Err(format!("Extension {extension_id} is unavailable"));
+    }
+    let key = port_key(&extension_id, &port_id);
+    ports
+        .0
+        .lock()
+        .map_err(|_| "Extension port state is unavailable".to_string())?
+        .insert(key, window.label().to_string());
+
+    let sender = json!({
+        "tab": numeric_tab_id(window.label()).map(|id| json!({ "id": id })),
+    });
+    let message = json!({
+        "extensionId": extension_id,
+        "portId": port_id,
+        "name": name,
+        "sender": sender,
+    });
+    for (label, webview) in app.webview_windows() {
+        if label == extension_background_window_label(&extension_id) {
+            let _ = webview.emit("extension-runtime-connect", message.clone());
+            continue;
+        }
+        if !label.starts_with("program-extension-") {
+            continue;
+        }
+        let is_matching_extension_page = webview
+            .url()
+            .ok()
+            .is_some_and(|url| url.path().contains(&format!("/extensions/{extension_id}/")));
+        if is_matching_extension_page {
+            let _ = webview.emit("extension-runtime-connect", message.clone());
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) async fn extension_runtime_port_message(
+    app: AppHandle,
+    window: WebviewWindow,
+    token: State<'_, ExtensionApiToken>,
+    ports: State<'_, ExtensionPorts>,
+    extension_id: String,
+    port_id: String,
+    message: Value,
+    api_token: String,
+) -> Result<(), String> {
+    validate_api_token(&api_token, &token)?;
+    let key = port_key(&extension_id, &port_id);
+    let sender = ports
+        .0
+        .lock()
+        .map_err(|_| "Extension port state is unavailable".to_string())?
+        .get(&key)
+        .cloned()
+        .ok_or_else(|| "Extension port is disconnected".to_string())?;
+    let event = json!({
+        "extensionId": extension_id,
+        "portId": port_id,
+        "message": message,
+    });
+    if window.label() == sender {
+        for (label, webview) in app.webview_windows() {
+            if label == sender {
+                continue;
+            }
+            if label == extension_background_window_label(&extension_id)
+                || (label.starts_with("program-extension-")
+                    && webview.url().ok().is_some_and(|url| {
+                        url.path().contains(&format!("/extensions/{extension_id}/"))
+                    }))
+            {
+                let _ = webview.emit("extension-runtime-port-message", event.clone());
+            }
+        }
+    } else {
+        app.emit_to(&sender, "extension-runtime-port-message", event)
+            .map_err(|error| format!("Could not route extension port message: {error}"))?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) async fn extension_runtime_disconnect(
+    app: AppHandle,
+    window: WebviewWindow,
+    token: State<'_, ExtensionApiToken>,
+    ports: State<'_, ExtensionPorts>,
+    extension_id: String,
+    port_id: String,
+    api_token: String,
+) -> Result<(), String> {
+    validate_api_token(&api_token, &token)?;
+    let key = port_key(&extension_id, &port_id);
+    let sender = ports
+        .0
+        .lock()
+        .map_err(|_| "Extension port state is unavailable".to_string())?
+        .remove(&key);
+    let event = json!({ "extensionId": extension_id, "portId": port_id });
+    if let Some(sender) = sender {
+        let _ = app.emit_to(&sender, "extension-runtime-port-disconnect", event.clone());
+    }
+    for (label, webview) in app.webview_windows() {
+        if label == extension_background_window_label(&extension_id)
+            || (label.starts_with("program-extension-")
+                && webview.url().ok().is_some_and(|url| {
+                    url.path().contains(&format!("/extensions/{extension_id}/"))
+                }))
+        {
+            let _ = webview.emit("extension-runtime-port-disconnect", event.clone());
+        }
+    }
+    let _ = window;
+    Ok(())
+}
+
+pub(crate) fn new_extension_context_menus() -> ExtensionContextMenus {
+    ExtensionContextMenus(std::sync::Mutex::new(HashMap::new()))
+}
+
+pub(crate) fn new_extension_ports() -> ExtensionPorts {
+    ExtensionPorts(std::sync::Mutex::new(HashMap::new()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{extension_has_host_permission, glob_matches};
+    use crate::extensions::ExtensionRuntime;
+    use serde_json::json;
+    use tauri::Url;
+
+    #[test]
+    fn host_permissions_match_scheme_subdomains_and_paths() {
+        let runtime = ExtensionRuntime(json!([{
+            "id": "sample",
+            "hostPermissions": ["https://*.example.com/private/*", "http://localhost/*"],
+        }]));
+
+        assert!(extension_has_host_permission(
+            &runtime,
+            "sample",
+            &Url::parse("https://example.com/private/settings").unwrap(),
+        ));
+        assert!(extension_has_host_permission(
+            &runtime,
+            "sample",
+            &Url::parse("https://api.example.com/private/settings").unwrap(),
+        ));
+        assert!(!extension_has_host_permission(
+            &runtime,
+            "sample",
+            &Url::parse("http://api.example.com/private/settings").unwrap(),
+        ));
+        assert!(!extension_has_host_permission(
+            &runtime,
+            "sample",
+            &Url::parse("https://api.example.com/public/settings").unwrap(),
+        ));
+        assert!(!extension_has_host_permission(
+            &runtime,
+            "missing",
+            &Url::parse("https://example.com/private/settings").unwrap(),
+        ));
+    }
+
+    #[test]
+    fn glob_match_requires_exact_prefix_and_suffix() {
+        assert!(glob_matches("/private/*", "/private/settings"));
+        assert!(!glob_matches("/private/*", "/public/settings"));
+        assert!(!glob_matches(
+            "/private/index.html",
+            "/private/index.html/extra"
+        ));
+    }
+}

@@ -1,17 +1,44 @@
-use std::{path::Path, sync::OnceLock};
+use std::{
+    collections::HashMap,
+    sync::{Mutex, OnceLock},
+};
 
 use serde_json::Value;
 use tauri::WebviewWindow;
 
+mod compatibility;
 mod storage;
+pub(crate) use compatibility::{
+    extension_context_menus_clicked, extension_context_menus_create, extension_context_menus_get,
+    extension_context_menus_remove, extension_runtime_connect, extension_runtime_disconnect,
+    extension_runtime_port_message, extension_runtime_respond_message,
+    extension_runtime_send_message, extension_scripting_execute, extension_scripting_insert_css,
+    extension_tabs_create, extension_tabs_send_message, extension_tabs_update,
+    new_extension_context_menus, new_extension_ports,
+};
 pub(crate) use storage::{
     extension_storage_get, extension_storage_set, read_extension_storage_for_app,
 };
 
 pub(crate) struct ExtensionRuntime(pub(crate) Value);
+pub(crate) struct ExtensionApiToken(pub(crate) String);
+pub(crate) struct ExtensionContextMenus(pub(crate) Mutex<HashMap<String, Vec<Value>>>);
+pub(crate) struct ExtensionPorts(pub(crate) Mutex<HashMap<String, String>>);
 
 pub(crate) static EXTENSION_INIT_SCRIPT: OnceLock<String> = OnceLock::new();
 const EXTENSION_RUNTIME_TEMPLATE: &str = include_str!("extension-runtime.js");
+
+pub(crate) fn extension_background_window_label(extension_id: &str) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut label =
+        String::with_capacity("program-extension-background-".len() + extension_id.len() * 2);
+    label.push_str("program-extension-background-");
+    for byte in extension_id.bytes() {
+        label.push(HEX[(byte >> 4) as usize] as char);
+        label.push(HEX[(byte & 0x0f) as usize] as char);
+    }
+    label
+}
 
 pub(crate) fn list_extensions(runtime: &Value) -> Result<Value, String> {
     let extensions = runtime
@@ -45,7 +72,11 @@ pub(crate) fn list_extensions(runtime: &Value) -> Result<Value, String> {
                 "name": name,
                 "type": "extension",
                 "kind": "extension",
-                "launchable": popup.as_str().is_some_and(|path| !path.is_empty()),
+                "launchable": popup.as_str().is_some_and(|path| !path.is_empty())
+                    || (extension.get("hasAction").and_then(Value::as_bool) == Some(true)
+                        && extension
+                            .get("background")
+                            .is_some_and(|background| !background.is_null())),
                 "version": version,
                 "description": description,
                 "icon": icon,
@@ -78,25 +109,34 @@ pub(crate) fn extension_popup_launch_data(
     let icon = extension
         .get("icon")
         .ok_or_else(|| format!("Extension {name} has no icon metadata"))?;
-    let app_path = Path::new("omniscience")
-        .join("extensions")
-        .join(extension_id)
-        .join(popup)
-        .to_string_lossy()
-        .replace('\\', "/");
+    let resource_base = extension
+        .get("resourceBaseUrl")
+        .and_then(Value::as_str)
+        .ok_or_else(|| format!("Extension {name} has no resource server URL"))?
+        .trim_end_matches('/');
+    let mut popup_url = tauri::Url::parse(resource_base)
+        .map_err(|error| format!("Extension {name} has an invalid resource server URL: {error}"))?;
+    popup_url
+        .path_segments_mut()
+        .map_err(|_| format!("Could not prepare popup URL for extension {name}"))?
+        .pop_if_empty()
+        .extend(["extensions", extension_id])
+        .extend(popup.split('/'));
 
     Ok(serde_json::json!({
         "kind": "extension_popup",
         "name": name,
         "icon": icon,
-        "appPath": app_path,
+        "url": popup_url.as_str(),
         "width": 360,
         "height": 600,
     }))
 }
 
 pub(crate) fn extension_target_for_webview(label: &str) -> &'static str {
-    if label.starts_with("component-") {
+    if label.starts_with("program-extension-background-") {
+        "background"
+    } else if label.starts_with("component-") {
         "componentapps"
     } else if label.starts_with("program-extension-") {
         "extensions"
@@ -107,7 +147,10 @@ pub(crate) fn extension_target_for_webview(label: &str) -> &'static str {
     }
 }
 
-pub(crate) fn build_extension_initialization_script(extensions: &Value) -> Result<String, String> {
+pub(crate) fn build_extension_initialization_script(
+    extensions: &Value,
+    api_token: &str,
+) -> Result<String, String> {
     let extension_entries = extensions
         .as_array()
         .ok_or_else(|| "Chromium extension configuration must be an array".to_string())?;
@@ -162,13 +205,16 @@ pub(crate) fn build_extension_initialization_script(extensions: &Value) -> Resul
 
     let extensions = serde_json::to_string(&metadata)
         .map_err(|error| format!("Could not encode Chromium extensions: {error}"))?;
+    let api_token = serde_json::to_string(api_token)
+        .map_err(|error| format!("Could not encode extension API token: {error}"))?;
     let script = EXTENSION_RUNTIME_TEMPLATE
         .replacen("__OMNI_EXTENSION_CONFIG__", &extensions, 1)
         .replacen(
             "__OMNI_EXTENSION_EXECUTORS__",
             &format!("[{}]", executors.join(",")),
             1,
-        );
+        )
+        .replacen("__OMNI_EXTENSION_API_TOKEN__", &api_token, 1);
     Ok(script)
 }
 
@@ -207,14 +253,24 @@ pub(super) fn validate_extension_storage_window(
         .map_err(|error| format!("Could not read extension storage window URL: {error}"))?;
 
     if label.starts_with("program-extension-") {
-        let mut expected_url = tauri::Url::parse("http://localhost/")
-            .map_err(|error| format!("Could not prepare extension popup URL: {error}"))?;
-        expected_url
-            .path_segments_mut()
-            .map_err(|_| "Could not prepare extension popup URL".to_string())?
-            .extend(["omniscience", "extensions", extension_id, ""]);
-
-        if !url.path().starts_with(expected_url.path()) {
+        if label == extension_background_window_label(extension_id) {
+            let url = window
+                .url()
+                .map_err(|error| format!("Could not read extension background URL: {error}"))?;
+            if url.host_str() == Some("127.0.0.1")
+                && url.path().ends_with("/extension-background.html")
+                && url
+                    .query_pairs()
+                    .any(|(key, value)| key == "extension" && value == extension_id)
+            {
+                return Ok(());
+            }
+            return Err(
+                "Extension background cannot access another extension's storage".to_string(),
+            );
+        }
+        let expected_prefix = format!("/extensions/{extension_id}/");
+        if url.host_str() != Some("127.0.0.1") || !url.path().starts_with(&expected_prefix) {
             return Err("Extension popup cannot access another extension's storage".to_string());
         }
         return Ok(());
@@ -230,9 +286,9 @@ pub(super) fn validate_extension_storage_window(
 #[cfg(test)]
 mod tests {
     use super::{
-        build_extension_initialization_script, extension_popup_launch_data,
-        extension_target_for_webview, is_shell_storage_window, is_webapp_storage_window,
-        list_extensions,
+        build_extension_initialization_script, extension_background_window_label,
+        extension_popup_launch_data, extension_target_for_webview, is_shell_storage_window,
+        is_webapp_storage_window, list_extensions,
     };
 
     #[test]
@@ -242,6 +298,7 @@ mod tests {
             "name": "Sample",
             "icon": null,
             "popup": "popup.html",
+            "resourceBaseUrl": "http://127.0.0.1:12345",
         }]);
         assert_eq!(
             extension_popup_launch_data(&runtime, "sample").unwrap(),
@@ -249,7 +306,7 @@ mod tests {
                 "kind": "extension_popup",
                 "name": "Sample",
                 "icon": null,
-                "appPath": "omniscience/extensions/sample/popup.html",
+                "url": "http://127.0.0.1:12345/extensions/sample/popup.html",
                 "width": 360,
                 "height": 600,
             })
@@ -290,6 +347,17 @@ mod tests {
                 "icon": null,
                 "popup": null,
             },
+            {
+                "id": "action",
+                "title": "Action",
+                "name": "Action",
+                "version": "3.0",
+                "description": "",
+                "icon": null,
+                "popup": null,
+                "hasAction": true,
+                "background": { "serviceWorker": "background.js" },
+            },
         ]);
         assert_eq!(
             list_extensions(&runtime).unwrap(),
@@ -317,8 +385,35 @@ mod tests {
                     "version": "2.0",
                     "description": "",
                     "icon": null,
+                },
+                {
+                    "id": "action",
+                    "extensionId": "action",
+                    "title": "Action",
+                    "name": "Action",
+                    "type": "extension",
+                    "kind": "extension",
+                    "launchable": true,
+                    "version": "3.0",
+                    "description": "",
+                    "icon": null,
                 }
             ])
+        );
+    }
+
+    #[test]
+    fn extension_background_labels_encode_ids_for_tauri() {
+        let label = extension_background_window_label("UnderRave_extension-6.0.0");
+        assert!(label.starts_with("program-extension-background-"));
+        assert!(
+            label
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"-/:_".contains(&byte))
+        );
+        assert_ne!(
+            label,
+            extension_background_window_label("UnderRave_extension-6.0.1")
         );
     }
 
@@ -372,6 +467,7 @@ mod tests {
 
     #[test]
     fn extension_targets_are_selected_from_webview_labels() {
+        let background_label = extension_background_window_label("sample");
         for (label, target) in [
             ("desktop", "shell"),
             ("panel", "shell"),
@@ -379,6 +475,7 @@ mod tests {
             ("program-1", "webapps"),
             ("program-popup-1", "webapps"),
             ("program-extension-1", "extensions"),
+            (background_label.as_str(), "background"),
         ] {
             assert_eq!(extension_target_for_webview(label), target);
         }
@@ -401,7 +498,7 @@ mod tests {
                 "js": ["chrome.storage.local.get({}, () => {});"],
             }],
         }]);
-        let script = build_extension_initialization_script(&extensions).unwrap();
+        let script = build_extension_initialization_script(&extensions, "test-token").unwrap();
 
         assert!(script.contains("chrome.storage.local.get"));
         assert!(script.contains("extension-storage-changed"));

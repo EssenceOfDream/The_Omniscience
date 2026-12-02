@@ -83,16 +83,26 @@ areas. Target defaults are `webapps: true`, `componentapps: true`,
 `extensions: false`, `shell: false`, and `devtools: false`. `omni-theme`
 enables all targets and uses `omniscience.preloads`.
 
-The app exposes a small `chrome.runtime` API and Rust-backed persistent
-`chrome.storage.local` get/set/remove/clear operations. Extensions with
-`action.default_popup` appear in the application catalog and open their popup
-in a separate Tauri window on the app's local origin. Popup windows receive a
-dedicated Tauri capability; remote program windows are not granted that access.
+The app runs Manifest V3 background module scripts in a hidden, persistent
+WebView host. It provides the compatibility APIs used by the bundled
+UnderRave extension: `chrome.runtime` messaging and ports, `chrome.storage`
+local/sync, `chrome.tabs` create/update/sendMessage/onUpdated,
+`chrome.scripting` executeScript/insertCSS, `chrome.contextMenus`, and
+`chrome.action.onClicked`. Action popups open as extension pages; actions
+without a popup dispatch `onClicked`. Extension resources are served from the
+local app server, with cross-origin access limited by
+`web_accessible_resources`. Backend calls use a per-run token rather than
+exposing privileged extension methods on host pages.
 
-This is a hand-built compatibility layer, not a full Chromium extension host.
-Background/service workers, isolated execution worlds, `chrome.tabs`,
-`chrome.scripting`, permissions, and most other Chromium APIs are not
-implemented. Content scripts currently execute in the page's main world.
+This is a purpose-built compatibility host, not a full Chromium extension
+implementation. Background scripts run persistently rather than with Chrome's
+service-worker lifecycle. Content scripts run in the page's JavaScript world,
+but receive the extension API through a private script closure instead of
+`window.chrome`. Chrome APIs not listed above—including
+`declarativeNetRequest`, `chrome.windows`, `chrome.tabCapture`, and
+`chrome.desktopCapture`—are not implemented. Standard media APIs such as
+`getDisplayMedia()` still follow WebView2's permission and user-gesture
+requirements.
 
 ## Componentapp backends
 
@@ -115,8 +125,8 @@ the catalog or frontend-entrypoint support.
 ## Current scope
 
 This migration slice validates the three-window Tauri shell, Node bridge,
-program catalog, filesystem workflows, the extension-based theme, basic
-Manifest V3 content scripts and action popups, desktop file grid, and
+program catalog, filesystem workflows, the extension-based theme, Manifest V3
+content scripts, the supported extension runtime APIs, desktop file grid, and
 standalone webapp windows with basic lifecycle controls. Other app-specific
 legacy Electron IPC handlers still require a Tauri backend before their
 IPC-dependent features can work. The desktop grid does not yet have media

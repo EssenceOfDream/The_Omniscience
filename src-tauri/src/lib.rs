@@ -22,14 +22,22 @@ pub(crate) mod componentapp_backends {
 pub(crate) mod windows_drag;
 
 use serde_json::json;
-use tauri::{Emitter, Manager, RunEvent, webview::PageLoadEvent};
+use tauri::{Emitter, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, webview::PageLoadEvent};
 
 use crate::{
     componentapp::componentapp_request,
     desktop::{get_file_icons, show_desktop_context_menu, start_file_drag, trash_path},
     extensions::{
-        EXTENSION_INIT_SCRIPT, build_extension_initialization_script, extension_storage_get,
-        extension_storage_set, extension_target_for_webview, read_extension_storage_for_app,
+        EXTENSION_INIT_SCRIPT, ExtensionApiToken, ExtensionRuntime,
+        build_extension_initialization_script, extension_background_window_label,
+        extension_context_menus_clicked, extension_context_menus_create,
+        extension_context_menus_get, extension_context_menus_remove, extension_runtime_connect,
+        extension_runtime_disconnect, extension_runtime_port_message,
+        extension_runtime_respond_message, extension_runtime_send_message,
+        extension_scripting_execute, extension_scripting_insert_css, extension_storage_get,
+        extension_storage_set, extension_tabs_create, extension_tabs_send_message,
+        extension_tabs_update, extension_target_for_webview, new_extension_context_menus,
+        new_extension_ports, read_extension_storage_for_app,
     },
     node::{NodeBridge, node_request, request_node, start_node_bridge},
     state::{
@@ -42,10 +50,10 @@ use crate::{
         window_chrome_initialization_script,
     },
     windows::{
-        close_overview, decoration_close, decoration_minimize, decoration_ready,
+        close_overview, decoration_close, decoration_go_back, decoration_go_forward,
+        decoration_minimize, decoration_navigate, decoration_ready, decoration_reload,
         decoration_start_move, decoration_start_resize, decoration_state,
-        decoration_toggle_maximize, decoration_go_back, decoration_go_forward,
-        decoration_reload, decoration_navigate, get_program_window_settings, list_program_windows,
+        decoration_toggle_maximize, get_program_window_settings, list_program_windows,
         manage_program_window, open_overview, open_program, open_program_devtools,
         open_window_settings, prepare_native_window_drag, prepare_program_window_drag,
         reload_program_window, set_program_taskbar_icon, set_program_window_bounds,
@@ -70,9 +78,16 @@ pub fn run() {
             let mut runtime = start_node_bridge(app.handle()).map_err(std::io::Error::other)?;
             let extension_data = request_node(&mut runtime, "get-extension-runtime", json!({}))
                 .map_err(std::io::Error::other)?;
-            let extension_script = build_extension_initialization_script(&extension_data)
+            let extension_api_token = uuid::Uuid::new_v4().to_string();
+            let extension_script = build_extension_initialization_script(
+                &extension_data,
+                &extension_api_token,
+            )
                 .map_err(std::io::Error::other)?;
+            app.manage(ExtensionApiToken(extension_api_token));
             app.manage(crate::extensions::ExtensionRuntime(extension_data.clone()));
+            app.manage(new_extension_context_menus());
+            app.manage(new_extension_ports());
             let has_omni_theme = extension_data
                 .as_array()
                 .map(|extensions| {
@@ -82,9 +97,61 @@ pub fn run() {
                     })
                 })
                 .unwrap_or(false);
-            EXTENSION_INIT_SCRIPT.set(extension_script).map_err(|_| {
+            EXTENSION_INIT_SCRIPT
+                .set(extension_script.clone())
+                .map_err(|_| {
                 std::io::Error::other("Chromium extensions were already initialized")
             })?;
+            if let Some(extensions) = extension_data.as_array() {
+                for extension in extensions {
+                    let Some(id) = extension.get("id").and_then(serde_json::Value::as_str) else {
+                        continue;
+                    };
+                    let Some(resource_base) = extension
+                        .get("resourceBaseUrl")
+                        .and_then(serde_json::Value::as_str)
+                    else {
+                        continue;
+                    };
+                    if extension
+                        .get("background")
+                        .map(serde_json::Value::is_null)
+                        .unwrap_or(true)
+                    {
+                        continue;
+                    }
+                    let mut background_url = tauri::Url::parse(&format!(
+                        "{}/extension-background.html",
+                        resource_base.trim_end_matches('/'),
+                    ))
+                    .map_err(|error| {
+                        std::io::Error::other(format!(
+                            "Extension {id} has an invalid background host URL: {error}"
+                        ))
+                    })?;
+                    background_url
+                        .query_pairs_mut()
+                        .append_pair("extension", id);
+                    let label = extension_background_window_label(id);
+                    WebviewWindowBuilder::new(
+                        app,
+                        label,
+                        WebviewUrl::External(background_url),
+                    )
+                    .title(format!("Extension background: {id}"))
+                    .visible(false)
+                    .skip_taskbar(true)
+                    .initialization_script(
+                        extension_script.replace("__OMNI_TARGET__", "\"background\""),
+                    )
+                    .build()
+                    .map_err(|error| {
+                        std::io::Error::other(format!(
+                            "Could not start background for extension {id}: {error}"
+                        ))
+                    })?;
+                }
+            }
             app.manage(NodeBridge(std::sync::Arc::new(std::sync::Mutex::new(
                 runtime,
             ))));
@@ -148,6 +215,45 @@ pub fn run() {
                     webview.label()
                 );
             }
+            if let Some(tab_id) = webview
+                .label()
+                .strip_prefix("program-")
+                .and_then(|value| value.parse::<u64>().ok())
+            {
+                if let Some(runtime) = webview.app_handle().try_state::<ExtensionRuntime>() {
+                    if let Some(extensions) = runtime.0.as_array() {
+                        let tab_url = webview.url().map(|url| url.to_string()).unwrap_or_default();
+                        for extension in extensions {
+                            let Some(extension_id) =
+                                extension.get("id").and_then(serde_json::Value::as_str)
+                            else {
+                                continue;
+                            };
+                            if extension
+                                .get("background")
+                                .map(serde_json::Value::is_null)
+                                .unwrap_or(true)
+                            {
+                                continue;
+                            }
+                            let background = extension_background_window_label(extension_id);
+                            if let Err(error) = webview.app_handle().emit_to(
+                                &background,
+                                "extension-tabs-updated",
+                                json!({
+                                    "tabId": tab_id,
+                                    "changeInfo": { "status": "complete" },
+                                    "tab": { "id": tab_id, "url": tab_url },
+                                }),
+                            ) {
+                                eprintln!(
+                                    "[extensions] could not notify {extension_id} about tab load: {error}"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
         })
         .on_menu_event(|app, event| {
             let Some(action) = event.id().as_ref().strip_prefix("desktop-context:") else {
@@ -176,6 +282,20 @@ pub fn run() {
             node_request,
             extension_storage_get,
             extension_storage_set,
+            extension_runtime_send_message,
+            extension_runtime_connect,
+            extension_runtime_port_message,
+            extension_runtime_respond_message,
+            extension_runtime_disconnect,
+            extension_tabs_create,
+            extension_tabs_update,
+            extension_tabs_send_message,
+            extension_scripting_execute,
+            extension_scripting_insert_css,
+            extension_context_menus_get,
+            extension_context_menus_create,
+            extension_context_menus_remove,
+            extension_context_menus_clicked,
             set_controls_cross_mode,
             start_file_drag,
             get_file_icons,
