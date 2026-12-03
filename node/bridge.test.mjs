@@ -1525,6 +1525,50 @@ test('does not expose filesystem methods now handled by the Rust host', async ()
   }
 });
 
+test('serves DevTools extension resources from the extension origin root', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'omni-devtools-extension-'));
+  const extension = path.join(root, 'extensions', 'react-devtools');
+  try {
+    await mkdir(path.join(extension, 'build'), { recursive: true });
+    await writeFile(path.join(extension, 'manifest.json'), JSON.stringify({
+      manifest_version: 3,
+      name: 'React DevTools test',
+      version: '1.0',
+      devtools_page: 'main.html',
+      web_accessible_resources: [{
+        resources: ['panel.html', 'build/*.js'],
+        matches: ['<all_urls>'],
+      }],
+    }));
+    await writeFile(path.join(extension, 'main.html'), '<html>DevTools page</html>');
+    await writeFile(path.join(extension, 'panel.html'), '<html>Panel page</html>');
+    await writeFile(path.join(extension, 'build', 'panel.js'), 'window.panelLoaded = true;');
+
+    const { server, baseUrl } = await startFileServer(root);
+    try {
+      const [runtimeExtension] = await getExtensionRuntime(root, baseUrl);
+      const extensionOrigin = runtimeExtension.resourceBaseUrl;
+      const headers = {
+        Referer: `${extensionOrigin}/extensions/react-devtools/main.html`,
+      };
+
+      const panelResponse = await fetch(`${extensionOrigin}/panel.html`, { headers });
+      assert.equal(panelResponse.status, 200);
+      assert.match(await panelResponse.text(), /Panel page/);
+
+      const scriptResponse = await fetch(`${extensionOrigin}/build/panel.js`, { headers });
+      assert.equal(scriptResponse.status, 200);
+      assert.match(await scriptResponse.text(), /panelLoaded/);
+    } finally {
+      await new Promise((resolve, reject) => {
+        server.close((error) => error ? reject(error) : resolve());
+      });
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('serves built app files locally without exposing files outside dist', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'omni-tauri-'));
   const dist = path.join(root, 'dist');

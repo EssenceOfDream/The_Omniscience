@@ -1,8 +1,47 @@
+import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { createServer } from 'node:http';
-import { readFile, stat } from 'node:fs/promises';
+import { readFile, readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import contentTypes from './contentTypes.mjs';
+
+async function getDevtoolsExtensionRoots(distRoot) {
+  const roots = new Map();
+  for (const category of ['extensions', 'componentextensions']) {
+    let entries;
+    try {
+      entries = await readdir(path.join(distRoot, category), { withFileTypes: true });
+    } catch (error) {
+      if (error.code === 'ENOENT') continue;
+      throw error;
+    }
+
+    for (const entry of entries) {
+      if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
+      const extensionDirectory = path.join(distRoot, category, entry.name);
+      let manifest;
+      try {
+        manifest = JSON.parse(await readFile(path.join(extensionDirectory, 'manifest.json'), 'utf8'));
+      } catch (error) {
+        if (error.code === 'ENOENT') continue;
+        if (error instanceof SyntaxError) {
+          console.error(`[extension host] invalid manifest in ${category}/${entry.name}:`, error);
+          continue;
+        }
+        throw error;
+      }
+      if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)
+        || typeof manifest.devtools_page !== 'string' || !manifest.devtools_page) continue;
+
+      const extensionId = category === 'componentextensions'
+        ? `componentextension-${entry.name}`
+        : entry.name;
+      const hostId = createHash('sha256').update(extensionId).digest('hex').slice(0, 20);
+      roots.set(`ext-${hostId}.localhost`, path.posix.join(category, entry.name));
+    }
+  }
+  return roots;
+}
 
 const devtoolsExtensionBootstrap = `(() => {
   const extensionOrigin = location.origin;
@@ -126,6 +165,7 @@ async function isWebAccessibleResource(distRoot, pathname, pageUrl) {
 }
 
 export default async function (distRoot) {
+  const devtoolsExtensionRoots = await getDevtoolsExtensionRoots(distRoot);
   const server = createServer(async (request, response) => {
     if (request.method !== 'GET' && request.method !== 'HEAD') {
       response.writeHead(405, { Allow: 'GET, HEAD' }).end();
@@ -155,6 +195,26 @@ export default async function (distRoot) {
       });
       response.end(devtoolsExtensionBootstrap);
       return;
+    }
+
+    let requestHost;
+    try {
+      requestHost = new URL(`http://${request.headers.host}`).hostname.toLowerCase();
+    } catch {
+      response.writeHead(400).end('Invalid host');
+      return;
+    }
+    const extensionRoot = devtoolsExtensionRoots.get(requestHost);
+    if (extensionRoot && !pathname.startsWith('/extensions/')
+      && !pathname.startsWith('/componentextensions/')) {
+      const extensionPath = path.posix.normalize(
+        `${extensionRoot}/${pathname.replace(/^\/+/, '')}`,
+      );
+      if (extensionPath !== extensionRoot && !extensionPath.startsWith(`${extensionRoot}/`)) {
+        response.writeHead(403).end('Forbidden');
+        return;
+      }
+      pathname = `/${extensionPath}`;
     }
 
     const origin = request.headers.origin;
