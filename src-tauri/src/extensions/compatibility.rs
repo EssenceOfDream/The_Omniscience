@@ -1,7 +1,7 @@
 use std::{
     collections::HashMap,
-    sync::atomic::{AtomicU64, Ordering},
     sync::Arc,
+    sync::atomic::{AtomicU64, Ordering},
 };
 
 use serde_json::{Value, json};
@@ -10,7 +10,7 @@ use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 use super::{
     ExtensionApiToken, ExtensionContextMenus, ExtensionPorts, ExtensionRuntime,
     dispatch_extension_webview_event, emit_extension_webview_event,
-    extension_background_window_label,
+    extension_background_window_label, extension_target_for_webview,
 };
 
 static NEXT_EXTENSION_TAB_ID: AtomicU64 = AtomicU64::new(1_000_000);
@@ -148,6 +148,70 @@ fn require_host_permission(
             "Extension {extension_id} does not have host access to {url}"
         ))
     }
+}
+
+fn matching_dynamic_scripts(scripts: &Value, url: &tauri::Url) -> Vec<Value> {
+    scripts
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|script| {
+            script
+                .get("matches")
+                .and_then(Value::as_array)
+                .is_some_and(|patterns| {
+                    patterns
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .any(|pattern| extension_url_matches_pattern(pattern, url))
+                })
+        })
+        .cloned()
+        .collect()
+}
+
+fn dispatch_dynamic_content_scripts_update(
+    webview: &WebviewWindow,
+    extension_id: &str,
+    scripts: &Value,
+) -> Result<(), String> {
+    const EVENT: &str = "extension-dynamic-content-scripts-updated";
+
+    let payload = serde_json::to_string(&json!({
+        "extensionId": extension_id,
+        "scripts": scripts,
+    }))
+    .map_err(|error| format!("Could not encode dynamic content scripts: {error}"))?;
+    let event = serde_json::to_string(EVENT)
+        .map_err(|error| format!("Could not encode dynamic content script event: {error}"))?;
+
+    webview
+        .eval(&format!(
+            "(()=>{{const payload={payload};const scripts=window.__OMNI_EXTENSION_DYNAMIC_SCRIPTS__||(window.__OMNI_EXTENSION_DYNAMIC_SCRIPTS__={{}});scripts[payload.extensionId]=payload.scripts;window.dispatchEvent(new CustomEvent('__omni_extension_event__',{{detail:{{name:{event},payload}}}}));}})();"
+        ))
+        .map_err(|error| format!("Could not update dynamic scripts in {}: {error}", webview.label()))
+}
+
+fn notify_dynamic_content_scripts(
+    app: &AppHandle,
+    extension_id: &str,
+    scripts: &Value,
+    affected_scripts: &Value,
+) -> Result<(), String> {
+    for (label, webview) in app.webview_windows() {
+        if extension_target_for_webview(&label) != "webapps" {
+            continue;
+        }
+        let url = webview
+            .url()
+            .map_err(|error| format!("Could not read webapp window {label} URL: {error}"))?;
+        if matching_dynamic_scripts(affected_scripts, &url).is_empty() {
+            continue;
+        }
+        let scripts = Value::Array(matching_dynamic_scripts(scripts, &url));
+        dispatch_dynamic_content_scripts_update(&webview, extension_id, &scripts)?;
+    }
+    Ok(())
 }
 
 fn port_key(extension_id: &str, port_id: &str) -> String {
@@ -620,11 +684,7 @@ pub(crate) async fn extension_scripting_register_content_scripts(
 
     let scripts = Value::Array(registered_scripts);
     crate::extensions::set_dynamic_extension_content_scripts(&extension_id, scripts.clone())?;
-    app.emit(
-        "extension-dynamic-content-scripts-updated",
-        json!({ "extensionId": extension_id, "scripts": scripts }),
-    )
-    .map_err(|error| format!("Could not notify app windows about content scripts: {error}"))
+    notify_dynamic_content_scripts(&app, &extension_id, &scripts, &scripts)
 }
 
 #[tauri::command]
@@ -644,6 +704,7 @@ pub(crate) async fn extension_scripting_unregister_content_scripts(
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
+    let affected_scripts = Value::Array(existing.clone());
     let retained = match ids {
         Some(ids) => existing
             .into_iter()
@@ -658,11 +719,7 @@ pub(crate) async fn extension_scripting_unregister_content_scripts(
     };
     let scripts = Value::Array(retained);
     crate::extensions::set_dynamic_extension_content_scripts(&extension_id, scripts.clone())?;
-    app.emit(
-        "extension-dynamic-content-scripts-updated",
-        json!({ "extensionId": extension_id, "scripts": scripts }),
-    )
-    .map_err(|error| format!("Could not notify app windows about content scripts: {error}"))
+    notify_dynamic_content_scripts(&app, &extension_id, &scripts, &affected_scripts)
 }
 
 #[tauri::command]
@@ -912,7 +969,7 @@ pub(crate) fn new_extension_ports() -> ExtensionPorts {
 
 #[cfg(test)]
 mod tests {
-    use super::{extension_has_host_permission, glob_matches};
+    use super::{extension_has_host_permission, glob_matches, matching_dynamic_scripts};
     use crate::extensions::ExtensionRuntime;
     use serde_json::json;
     use tauri::Url;
@@ -959,5 +1016,27 @@ mod tests {
             "/private/index.html",
             "/private/index.html/extra"
         ));
+    }
+
+    #[test]
+    fn dynamic_script_updates_only_include_scripts_matching_the_webview_url() {
+        let scripts = json!([
+            {
+                "id": "soundcloud",
+                "matches": ["https://soundcloud.com/*"],
+                "js": ["window.soundcloudHook = true;"],
+            },
+            {
+                "id": "example",
+                "matches": ["https://*.example.com/*"],
+                "js": ["window.exampleHook = true;"],
+            },
+        ]);
+        let url = Url::parse("https://soundcloud.com/discover").unwrap();
+
+        let matched = matching_dynamic_scripts(&scripts, &url);
+
+        assert_eq!(matched.len(), 1);
+        assert_eq!(matched[0]["id"], "soundcloud");
     }
 }

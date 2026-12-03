@@ -10,7 +10,7 @@
   const tauriBridgeIsReady = () => typeof window.__TAURI_INTERNALS__?.invoke === 'function'
     && typeof window.__TAURI_INTERNALS__?.transformCallback === 'function';
   function waitForTauriBridge() {
-    if (target !== 'devtools' || !window.__TAURI__?.core?.invoke || tauriBridgeIsReady()) {
+    if (!window.__TAURI__?.core?.invoke || tauriBridgeIsReady()) {
       return Promise.resolve();
     }
     if (!tauriBridgeReadyPromise) {
@@ -20,7 +20,7 @@
           if (tauriBridgeIsReady()) {
             resolve();
           } else if (Date.now() >= deadline) {
-            reject(new Error('Tauri IPC did not initialize in the DevTools window'));
+            reject(new Error(`Tauri IPC did not initialize in the ${target} window`));
           } else {
             setTimeout(check, 25);
           }
@@ -33,7 +33,7 @@
 
   const invoke = window.__TAURI__?.core?.invoke
     ? (...args) => {
-      if (target !== 'devtools' || tauriBridgeIsReady()) {
+      if (tauriBridgeIsReady()) {
         return window.__TAURI__.core.invoke(...args);
       }
       return waitForTauriBridge().then(() => window.__TAURI__.core.invoke(...args));
@@ -539,7 +539,7 @@
       const listen = () => window.__TAURI__.event.listen(name, ({ payload }) => {
         if (payload?.extensionId === id) listener(payload);
       });
-      if (target !== 'devtools' || tauriBridgeIsReady()) {
+      if (tauriBridgeIsReady()) {
         void listen().catch((error) =>
           console.error(`[extensions] ${name} subscription failed:`, error));
       } else {
@@ -836,15 +836,12 @@
         }
       };
       injectDynamicScripts(window.__OMNI_EXTENSION_DYNAMIC_SCRIPTS__?.[extension.id]);
-      window.__TAURI__?.event?.listen?.('extension-dynamic-content-scripts-updated', ({ payload }) => {
-        if (payload?.extensionId === extension.id) {
-          injectDynamicScripts(payload.scripts);
+      window.addEventListener('__omni_extension_event__', ({ detail }) => {
+        if (detail?.name === 'extension-dynamic-content-scripts-updated'
+          && detail.payload?.extensionId === extension.id) {
+          injectDynamicScripts(detail.payload.scripts);
         }
-      }).catch((error) => console.error(
-        '[extensions] dynamic content script subscription failed:',
-        extension.id,
-        error,
-      ));
+      });
     }
   }
 })();

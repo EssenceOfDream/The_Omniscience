@@ -19,6 +19,13 @@ import buildComponentApps from '../main/vite_build.js';
 import { resolveForDisplay } from '../src/viewRuntime/paths.js';
 import shortcutFromKeyboardEvent from '../componentapps/desktop/components/FileView/shortcutFromKeyboardEvent.mjs';
 
+function readyTauriInternals() {
+  return {
+    invoke() {},
+    transformCallback() {},
+  };
+}
+
 test('resolves only a unique loopback WebView2 DevTools target', () => {
   const target = {
     type: 'page',
@@ -173,79 +180,83 @@ test('executes preload and content scripts from their generated entry functions'
   assert.equal(window.__contentScriptRan, true);
 });
 
-test('waits for the DevTools Tauri IPC bridge before using extension APIs', async () => {
-  const runtimeTemplate = await readFile(
-    new URL('../src-tauri/src/extension-runtime.js', import.meta.url),
-    'utf8',
-  );
-  const extensions = [{
-    id: 'devtools-runtime-test',
-    resourceBaseUrl: 'http://ext-runtime-test.localhost:12345',
-    targets: { devtools: true },
-    permissions: [],
-    hostPermissions: ['<all_urls>'],
-    preloads: [{ matches: ['<all_urls>'], css: [] }],
-    contentScripts: [],
-  }];
-  const executorLiteral = '[{ preloads: [[function(chrome) { chrome.storage.local.get(null); }]], contentScripts: [] }]';
-  const script = runtimeTemplate
-    .replace('__OMNI_EXTENSION_CONFIG__', JSON.stringify(extensions))
-    .replace('__OMNI_EXTENSION_EXECUTORS__', executorLiteral)
-    .replace('__OMNI_EXTENSION_API_TOKEN__', '"test-token"')
-    .replace('__OMNI_TARGET__', '"devtools"');
-  let bridgeReady = false;
-  const subscriptions = [];
-  const invocations = [];
-  const window = {
-    __TAURI__: {
-      core: {
-        invoke(command) {
-          assert.equal(bridgeReady, true);
-          invocations.push(command);
-          return Promise.resolve({});
+for (const target of ['devtools', 'webapps']) {
+  test(`waits for the Tauri IPC bridge before using extension APIs in ${target} windows`, async () => {
+    const runtimeTemplate = await readFile(
+      new URL('../src-tauri/src/extension-runtime.js', import.meta.url),
+      'utf8',
+    );
+    const extensions = [{
+      id: 'devtools-runtime-test',
+      resourceBaseUrl: 'http://ext-runtime-test.localhost:12345',
+      targets: { [target]: true },
+      permissions: [],
+      hostPermissions: ['<all_urls>'],
+      preloads: [{ matches: ['<all_urls>'], css: [] }],
+      contentScripts: [],
+    }];
+    const executorLiteral = '[{ preloads: [[function(chrome) { chrome.storage.local.get(null); }]], contentScripts: [] }]';
+    const script = runtimeTemplate
+      .replace('__OMNI_EXTENSION_CONFIG__', JSON.stringify(extensions))
+      .replace('__OMNI_EXTENSION_EXECUTORS__', executorLiteral)
+      .replace('__OMNI_EXTENSION_API_TOKEN__', '"test-token"')
+      .replace('__OMNI_TARGET__', JSON.stringify(target));
+    let bridgeReady = false;
+    const subscriptions = [];
+    const invocations = [];
+    const window = {
+      __TAURI__: {
+        core: {
+          invoke(command) {
+            assert.equal(bridgeReady, true);
+            invocations.push(command);
+            return Promise.resolve({});
+          },
+        },
+        event: {
+          listen(name) {
+            assert.equal(bridgeReady, true);
+            subscriptions.push(name);
+            return Promise.resolve(() => {});
+          },
         },
       },
-      event: {
-        listen(name) {
-          assert.equal(bridgeReady, true);
-          subscriptions.push(name);
-          return Promise.resolve(() => {});
-        },
-      },
-    },
-    addEventListener() {},
-  };
-  const document = {
-    readyState: 'complete',
-    createElement: () => ({ dataset: {} }),
-    documentElement: {},
-    querySelector: () => null,
-    addEventListener() {},
-  };
-
-  vm.runInNewContext(script, {
-    window,
-    document,
-    location: {
-      href: 'http://127.0.0.1:1420/omniscience/devtools-frontend/devtools_app.html',
-      pathname: '/omniscience/devtools-frontend/devtools_app.html',
-    },
-    URL,
-    console,
-    setTimeout,
-  });
-  setTimeout(() => {
-    bridgeReady = true;
-    window.__TAURI_INTERNALS__ = {
-      invoke() {},
-      transformCallback() {},
+      addEventListener() {},
     };
-  }, 30);
-  await new Promise((resolve) => setTimeout(resolve, 100));
+    const document = {
+      readyState: 'complete',
+      createElement: () => ({ dataset: {} }),
+      documentElement: {},
+      querySelector: () => null,
+      addEventListener() {},
+    };
 
-  assert.ok(subscriptions.length > 0);
-  assert.ok(invocations.includes('extension_storage_get'));
-});
+    vm.runInNewContext(script, {
+      window,
+      document,
+      location: {
+        href: target === 'devtools'
+          ? 'http://127.0.0.1:1420/omniscience/devtools-frontend/devtools_app.html'
+          : 'https://example.com/',
+        pathname: target === 'devtools'
+          ? '/omniscience/devtools-frontend/devtools_app.html'
+          : '/',
+      },
+      URL,
+      console,
+      setTimeout,
+    });
+    setTimeout(() => {
+      bridgeReady = true;
+      window.__TAURI_INTERNALS__ = readyTauriInternals();
+    }, 30);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+
+    if (target === 'devtools') assert.ok(subscriptions.length > 0);
+    else assert.equal(subscriptions.length, 0);
+    assert.ok(invocations.includes('extension_storage_get'));
+  });
+}
 
 test('preserves the WebView2 chrome.webview IPC bridge when installing extension APIs', async () => {
   const runtimeTemplate = await readFile(
@@ -288,6 +299,7 @@ test('preserves the WebView2 chrome.webview IPC bridge when installing extension
         },
       },
     },
+    __TAURI_INTERNALS__: readyTauriInternals(),
     addEventListener() {},
   };
   const document = {
@@ -326,7 +338,7 @@ test('preserves the WebView2 chrome.webview IPC bridge when installing extension
       .replace('__OMNI_EXTENSION_EXECUTORS__', '[{}]')
       .replace('__OMNI_EXTENSION_API_TOKEN__', '"test-token"')
       .replace('__OMNI_TARGET__', '"webapps"');
-    let updateListener;
+    const listeners = new Map();
     const document = {
       readyState: 'complete',
       createElement: () => ({ dataset: {} }),
@@ -338,14 +350,12 @@ test('preserves the WebView2 chrome.webview IPC bridge when installing extension
       __TAURI__: {
         core: { invoke: () => Promise.resolve() },
         event: {
-          listen(name, listener) {
-            if (name === 'extension-dynamic-content-scripts-updated') {
-              updateListener = listener;
-            }
-            return Promise.resolve(() => {});
+          listen() {
+            throw new Error('webapp runtime must not use Tauri event.listen');
           },
         },
       },
+      __TAURI_INTERNALS__: readyTauriInternals(),
       __OMNI_EXTENSION_DYNAMIC_SCRIPTS__: {
         'react-devtools': [{
           id: 'react-hook',
@@ -354,7 +364,14 @@ test('preserves the WebView2 chrome.webview IPC bridge when installing extension
         }],
       },
       document,
-      addEventListener() {},
+      addEventListener(name, listener) {
+        const entries = listeners.get(name) || [];
+        entries.push(listener);
+        listeners.set(name, entries);
+      },
+      dispatchEvent(event) {
+        for (const listener of listeners.get(event.type) || []) listener(event);
+      },
     };
     vm.runInNewContext(script, {
       window,
@@ -369,14 +386,18 @@ test('preserves the WebView2 chrome.webview IPC bridge when installing extension
       setTimeout,
     });
     assert.equal(window.__registeredScripts, 1);
-    updateListener({
-      payload: {
-        extensionId: 'react-devtools',
-        scripts: [{
-          id: 'react-hook',
-          matches: ['<all_urls>'],
-          js: ['window.__registeredScripts += 1;'],
-        }],
+    window.dispatchEvent({
+      type: '__omni_extension_event__',
+      detail: {
+        name: 'extension-dynamic-content-scripts-updated',
+        payload: {
+          extensionId: 'react-devtools',
+          scripts: [{
+            id: 'react-hook',
+            matches: ['<all_urls>'],
+            js: ['window.__registeredScripts += 1;'],
+          }],
+        },
       },
     });
     assert.equal(window.__registeredScripts, 2);
@@ -438,6 +459,7 @@ test('keeps extension page APIs scoped to that extension when others preload', a
         },
       },
     },
+    __TAURI_INTERNALS__: readyTauriInternals(),
     addEventListener() {},
   };
   const document = {
@@ -543,6 +565,7 @@ test('discovers componentextensions separately and exposes their privileged brid
         },
         event: { listen: async () => () => {} },
       },
+      __TAURI_INTERNALS__: readyTauriInternals(),
       addEventListener() {},
     };
     const document = {
@@ -699,6 +722,7 @@ test('routes callback-style message replies to their originating extension conte
         },
       },
     },
+    __TAURI_INTERNALS__: readyTauriInternals(),
     addEventListener(name, listener) {
       const subscribed = listeners.get(name) ?? [];
       subscribed.push(listener);
@@ -798,6 +822,7 @@ test('starts MV3 module backgrounds with the scoped Chrome API surface', async (
       },
       event: { listen: () => Promise.resolve(() => {}) },
     },
+    __TAURI_INTERNALS__: readyTauriInternals(),
     addEventListener() {},
   };
   const document = {
@@ -1181,6 +1206,7 @@ test('starts the official React DevTools worker through the compatibility APIs',
       },
       event: { listen: () => Promise.resolve(() => {}) },
     },
+    __TAURI_INTERNALS__: readyTauriInternals(),
     addEventListener() {},
   };
   const document = {

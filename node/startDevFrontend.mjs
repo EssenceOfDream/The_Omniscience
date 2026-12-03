@@ -6,6 +6,9 @@ import { fileURLToPath } from 'node:url';
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const viteCli = path.join(projectRoot, 'node_modules', 'vite', 'bin', 'vite.js');
 const port = Number(process.env.OMNISCIENCE_DEV_PORT);
+let stopping = false;
+let buildProcess = null;
+let vite = null;
 
 if (!Number.isInteger(port) || port < 1 || port > 65535) {
   throw new Error('OMNISCIENCE_DEV_PORT must be set to a valid TCP port.');
@@ -28,23 +31,8 @@ function runNode(args) {
   });
 }
 
-const vite = spawn(process.execPath, [
-  viteCli,
-  '--host',
-  '127.0.0.1',
-  '--port',
-  String(port),
-  '--strictPort',
-], {
-  cwd: projectRoot,
-  env: process.env,
-  stdio: 'inherit',
-});
-
-let stopping = false;
-let buildProcess = null;
 function stopChildren(signal) {
-  if (!vite.killed) vite.kill(signal);
+  if (vite && !vite.killed) vite.kill(signal);
   if (buildProcess && !buildProcess.killed) buildProcess.kill(signal);
 }
 
@@ -55,19 +43,30 @@ for (const signal of ['SIGINT', 'SIGTERM']) {
   });
 }
 
-const viteExited = new Promise((resolve, reject) => {
-  vite.once('error', reject);
-  vite.once('exit', (code, signal) => {
-    if (stopping) resolve();
-    else reject(new Error(`Vite exited (${signal || `exit ${code}`}).`));
-  });
-});
-
 try {
-  await Promise.all([
-    runNode(['node/build-project.mjs']),
-    viteExited,
-  ]);
+  await runNode(['node/build-project.mjs']);
+  if (!stopping) {
+    vite = spawn(process.execPath, [
+      viteCli,
+      '--host',
+      '127.0.0.1',
+      '--port',
+      String(port),
+      '--strictPort',
+    ], {
+      cwd: projectRoot,
+      env: process.env,
+      stdio: 'inherit',
+    });
+
+    await new Promise((resolve, reject) => {
+      vite.once('error', reject);
+      vite.once('exit', (code, signal) => {
+        if (stopping) resolve();
+        else reject(new Error(`Vite exited (${signal || `exit ${code}`}).`));
+      });
+    });
+  }
 } catch (error) {
   stopChildren();
   throw error;
