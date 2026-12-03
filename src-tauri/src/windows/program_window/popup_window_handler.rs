@@ -1,7 +1,7 @@
 use std::sync::atomic::Ordering;
 
 use tauri::{
-    AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent,
+    AppHandle, Emitter, Manager, WebviewUrl, WindowEvent,
     webview::{NewWindowFeatures, NewWindowResponse},
 };
 use tauri_plugin_opener::OpenerExt;
@@ -98,11 +98,10 @@ pub(super) fn popup_window_handler(
         };
 
         let builder =
-            WebviewWindowBuilder::new(&app, label.clone(), WebviewUrl::External(url.clone()))
+            crate::webview_window_builder(&app, label.clone(), WebviewUrl::External(url.clone()))
                 .window_features(features)
                 .center()
                 .title(title)
-                .devtools(true)
                 .decorations(false)
                 .resizable(true)
                 .transparent(true)

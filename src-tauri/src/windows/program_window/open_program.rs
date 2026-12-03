@@ -4,7 +4,7 @@ use std::{
 };
 
 use serde_json::{Value, json};
-use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl};
 
 use crate::{
     componentapp::component_app_init_script,
@@ -41,9 +41,8 @@ pub(crate) fn open_extension_tab_window(
         program_taskbar::taskbar_icon_initialization_script(icon.as_deref())?
     );
 
-    let builder = WebviewWindowBuilder::new(app, label.clone(), WebviewUrl::External(url))
+    let builder = crate::webview_window_builder(app, label.clone(), WebviewUrl::External(url))
         .title(title.clone())
-        .devtools(true)
         .inner_size(1000.0, 720.0)
         .center()
         .decorations(false)
@@ -212,13 +211,12 @@ pub(crate) async fn open_program(
             )
         };
 
-        let builder = WebviewWindowBuilder::new(
+        let builder = crate::webview_window_builder(
             &app,
             label.clone(),
             WebviewUrl::App(PathBuf::from(app_path)),
         )
         .title(name)
-        .devtools(true)
         .initialization_script(script)
         .on_new_window(popup_window_handler(app.clone(), icon.clone()));
 
@@ -295,9 +293,8 @@ pub(crate) async fn open_program(
             .get("height")
             .and_then(Value::as_f64)
             .unwrap_or(720.0);
-        let builder = WebviewWindowBuilder::new(&app, label.clone(), webview_url)
+        let builder = crate::webview_window_builder(&app, label.clone(), webview_url)
             .title(name)
-            .devtools(true)
             .inner_size(width, height)
             .center()
             .decorations(false)

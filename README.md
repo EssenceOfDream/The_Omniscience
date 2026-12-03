@@ -52,10 +52,10 @@ and the right column maximizes, minimizes, or closes it. It can also focus,
 minimize, maximize, or close native windows hidden from the taskbar; moving,
 resizing, and settings for native windows are not yet migrated. The
 window-settings panel can change the layer of Tauri app windows, reload them, and
-open their developer tools. The **Windows Settings** component app opens the
-same Control Panel categories as the Electron version. Opacity controls are not
-yet migrated. On Windows, **Hidden processes** lists native windows omitted from
-the taskbar and can focus or close them.
+open the bundled Chrome DevTools frontend for a program window. The **Windows
+Settings** component app opens the same Control Panel categories as the Electron
+version. Opacity controls are not yet migrated. On Windows, **Hidden processes**
+lists native windows omitted from the taskbar and can focus or close them.
 The desktop window lists the user's Desktop directory and supports folder
 navigation, file/folder creation, renaming, and opening files through the OS.
 On Windows, file icons are extracted through a persistent, prewarmed helper and
@@ -70,6 +70,50 @@ replace existing entries.
 The **Appearance** section configures the bundled `omni-theme` extension. Its
 Manifest V3 content scripts apply the existing color-processing engine to the
 shell and matching program windows.
+
+## Chrome DevTools frontend
+
+The app can host the official Chromium DevTools frontend locally and connect it
+to a selected WebView2 window through the Chrome DevTools Protocol. The frontend
+source is not a ready-to-run npm library: the official checkout must be built
+with Chromium's `depot_tools` and `gclient`.
+DevTools opens in its own Tauri window, using the normal window decoration
+system and Omni Theme. `Ctrl+Shift+I` and the WebView2 context-menu **Inspect**
+action open this frontend for the current app window. The shortcut is captured
+by WebView2 itself; the built-in WebView2 DevTools are disabled. The frontend
+uses Chromium's standalone `devtools_app.html` entrypoint, avoiding the
+Screencast page preview loaded by `inspector.html`. It stays undocked, and when
+the monitor has room the DevTools window opens beside the inspected window so
+CDP element highlights remain visible on the original page.
+
+On Windows, install `depot_tools`, then run `fetch devtools-frontend` and
+`gclient sync` from a command prompt configured for Chromium development. Set
+`CHROME_DEVTOOLS_FRONTEND_ROOT` to that checkout and run:
+
+```powershell
+npm run build:chrome-devtools
+npm run build:project
+```
+
+For example, in PowerShell set it to the checkout directory with
+`$env:CHROME_DEVTOOLS_FRONTEND_ROOT = 'C:\src\devtools-frontend'`. On Windows,
+`npm start` detects `C:\src\devtools-frontend` automatically when the
+environment variable is unset, then asks whether to recompile DevTools.
+Pressing Enter or `Y` rebuilds the official frontend and copies the patched
+files to both `public/` and `dist/`; `n` uses the existing frontend files.
+This only rebuilds DevTools, not the full production app.
+
+When `CHROME_DEVTOOLS_FRONTEND_ROOT` is set, `npm run build:project` builds the
+frontend if needed and copies its generated files into the app. The DevTools
+window action reports a clear error if those files are not available; the
+upstream license is included with the copied frontend. The
+WebView2 debugging endpoint uses a random port bound to loopback and accepts
+browser connections only from the app's local origins. Since CDP grants full
+control over inspected pages, other local processes may still access its
+loopback endpoint; do not run untrusted software alongside the app.
+This first stage covers the Chrome DevTools frontend and CDP connection;
+`devtools_page` and `chrome.devtools.*` extension APIs for the official React
+DevTools extension are a separate follow-up.
 
 ## Chromium extensions
 

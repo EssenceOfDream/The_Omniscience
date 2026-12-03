@@ -16,7 +16,7 @@
         "label": "desktop",
         "title": "The Omniscience",
         "url": "index.html",
-        "devtools": true,
+        "devtools": false,
         "width": 1180,
         "height": 800,
         "minWidth": 700,

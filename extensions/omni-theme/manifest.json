@@ -23,7 +23,7 @@
       "componentextensions": true,
       "extensions": true,
       "shell": true,
-      "devtools": false
+      "devtools": true
     }
   }
 }

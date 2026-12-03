@@ -152,6 +152,8 @@ pub(crate) fn extension_popup_launch_data(
 pub(crate) fn extension_target_for_webview(label: &str) -> &'static str {
     if label.starts_with("program-extension-background-") {
         "background"
+    } else if label.starts_with("program-devtools-") {
+        "devtools"
     } else if label.starts_with("program-componentextension-") {
         "componentextensions"
     } else if label.starts_with("component-") {
@@ -597,6 +599,7 @@ mod tests {
             ("component-settings", "componentapps"),
             ("program-1", "webapps"),
             ("program-popup-1", "webapps"),
+            ("program-devtools-program-1", "devtools"),
             ("program-extension-1", "extensions"),
             ("program-componentextension-1", "componentextensions"),
             (background_label.as_str(), "background"),

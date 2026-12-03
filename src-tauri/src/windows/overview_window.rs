@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WindowEvent};
 
 use crate::{
     state::WorkspaceGeometry,
@@ -26,13 +26,12 @@ pub(super) fn build_overview_window(
     let geometry = calculate_workspace_geometry(screen, geometry.taskbar_height);
     let bounds = below_panel_bounds(geometry);
 
-    let builder = WebviewWindowBuilder::new(
+    let builder = crate::webview_window_builder(
         app,
         "overview",
         WebviewUrl::App(PathBuf::from("overview.html")),
     )
     .title("Omniscience overview")
-    .devtools(true)
     .focused(false)
     .visible(false)
     .initialization_script(initialization_script);
@@ -40,6 +39,8 @@ pub(super) fn build_overview_window(
     let overview = configure_overlay_builder(builder, bounds)
         .build()
         .map_err(|error| format!("Could not open the workspace overview: {error}"))?;
+    #[cfg(target_os = "windows")]
+    crate::windows::extension_context_menu::attach(app, &overview)?;
 
     let app_handle = app.clone();
     overview.on_window_event(move |event| {

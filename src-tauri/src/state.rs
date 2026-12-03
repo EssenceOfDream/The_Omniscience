@@ -30,6 +30,8 @@ pub(crate) struct ProgramWindowSettings {
 
 pub(crate) struct ProgramWindowIcons(pub(crate) Mutex<HashMap<String, String>>);
 
+pub(crate) struct DevToolsProtocolPort(pub(crate) u16);
+
 pub(crate) struct ProgramWindowTaskbarIcons(pub(crate) Mutex<HashMap<String, isize>>);
 
 pub(crate) struct ProgramWindowDecorationsReady(pub(crate) Mutex<HashSet<String>>);

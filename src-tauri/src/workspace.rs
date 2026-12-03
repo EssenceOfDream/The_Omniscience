@@ -8,9 +8,7 @@ use std::{
     time::Duration,
 };
 
-use tauri::{
-    AppHandle, Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
-};
+use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindow, WindowEvent};
 
 use crate::{
     state::{ControlsCrossMode, WindowBounds, WorkspaceGeometry, window_backdrop_effects},
@@ -519,9 +517,8 @@ pub(crate) fn configure_workspace_windows(
         .map_err(|error| format!("Could not place the desktop behind other windows: {error}"))?;
 
     let panel =
-        WebviewWindowBuilder::new(app, "panel", WebviewUrl::App(PathBuf::from("panel.html")))
+        crate::webview_window_builder(app, "panel", WebviewUrl::App(PathBuf::from("panel.html")))
             .title("Omniscience panel")
-            .devtools(true)
             .position(geometry.panel.x, geometry.panel.y)
             .inner_size(geometry.panel.width, geometry.panel.height)
             .decorations(false)
@@ -540,13 +537,12 @@ pub(crate) fn configure_workspace_windows(
             .map_err(|error| format!("Could not create the workspace panel: {error}"))?;
 
     let initial_controls_bounds = controls_bounds(geometry, false);
-    let controls = WebviewWindowBuilder::new(
+    let controls = crate::webview_window_builder(
         app,
         "controls",
         WebviewUrl::App(PathBuf::from("controls.html")),
     )
     .title("Omniscience window controls")
-    .devtools(true)
     .position(initial_controls_bounds.x, initial_controls_bounds.y)
     .inner_size(
         initial_controls_bounds.width,

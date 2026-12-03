@@ -1,7 +1,8 @@
 use serde_json::{Map, Value, json};
-use tauri::{AppHandle, Manager, WebviewWindow};
+use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 use webview2_com::{
-    ContextMenuRequestedEventHandler, CustomItemSelectedEventHandler,
+    AcceleratorKeyPressedEventHandler, ContextMenuRequestedEventHandler,
+    CustomItemSelectedEventHandler,
     Microsoft::Web::WebView2::Win32::{
         COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND, COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_CHECK_BOX,
         COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_COMMAND, COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_RADIO,
@@ -9,12 +10,14 @@ use webview2_com::{
         COREWEBVIEW2_CONTEXT_MENU_TARGET_KIND, COREWEBVIEW2_CONTEXT_MENU_TARGET_KIND_AUDIO,
         COREWEBVIEW2_CONTEXT_MENU_TARGET_KIND_IMAGE,
         COREWEBVIEW2_CONTEXT_MENU_TARGET_KIND_SELECTED_TEXT,
-        COREWEBVIEW2_CONTEXT_MENU_TARGET_KIND_VIDEO, ICoreWebView2_11,
+        COREWEBVIEW2_CONTEXT_MENU_TARGET_KIND_VIDEO, COREWEBVIEW2_KEY_EVENT_KIND,
+        COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN, ICoreWebView2_11,
         ICoreWebView2ContextMenuItemCollection, ICoreWebView2Environment9,
     },
     take_pwstr,
 };
 use windows::{
+    Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState,
     Win32::System::Com::IStream,
     core::{BOOL, Interface, PCWSTR, PWSTR},
 };
@@ -72,6 +75,53 @@ fn install_native_handler(
     let core_webview = unsafe { controller.CoreWebView2() }
         .and_then(|core| core.cast::<ICoreWebView2_11>())
         .map_err(|error| error.to_string())?;
+    if let Some(target_label) = devtools_shortcut_target(&window_label) {
+        let shortcut_app = app.clone();
+        let shortcut_handler =
+            AcceleratorKeyPressedEventHandler::create(Box::new(move |_controller, args| {
+                if let Some(args) = args {
+                    let mut event_kind = COREWEBVIEW2_KEY_EVENT_KIND::default();
+                    let mut virtual_key = 0;
+                    unsafe {
+                        args.KeyEventKind(&mut event_kind)?;
+                        args.VirtualKey(&mut virtual_key)?;
+                    }
+                    let control_down = unsafe { GetAsyncKeyState(0x11) } & i16::MIN != 0;
+                    let shift_down = unsafe { GetAsyncKeyState(0x10) } & i16::MIN != 0;
+                    if event_kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN
+                        && virtual_key == 0x49
+                        && control_down
+                        && shift_down
+                    {
+                        unsafe {
+                            args.SetHandled(true)?;
+                        }
+                        let app = shortcut_app.clone();
+                        let label = target_label.clone();
+                        tauri::async_runtime::spawn(async move {
+                            if let Err(error) =
+                                crate::windows::open_program_devtools_for_window(
+                                    app.clone(),
+                                    label.clone(),
+                                )
+                                .await
+                            {
+                                eprintln!("[devtools] could not open DevTools for {label}: {error}");
+                                let _ = app.emit_to(&label, "devtools-open-error", error);
+                            }
+                        });
+                    }
+                }
+                Ok(())
+            }));
+        let mut token = 0;
+        unsafe {
+            controller
+                .add_AcceleratorKeyPressed(&shortcut_handler, &mut token)
+                .map_err(|error| error.to_string())?;
+        }
+    }
+
     let event_environment = environment.clone();
     let event_app = app;
     let event_window_label = window_label.clone();
@@ -99,6 +149,20 @@ fn install_native_handler(
     }
 }
 
+fn devtools_shortcut_target(window_label: &str) -> Option<String> {
+    let target_label = window_label
+        .strip_prefix("decoration-")
+        .unwrap_or(window_label);
+    if target_label.starts_with("program-devtools-")
+        || target_label.starts_with("root-")
+        || target_label.starts_with("underlay-")
+        || target_label.starts_with("extension-background-")
+    {
+        return None;
+    }
+    Some(target_label.to_string())
+}
+
 fn handle_context_menu_requested(
     app: &AppHandle,
     window_label: &str,
@@ -110,11 +174,11 @@ fn handle_context_menu_requested(
             .map_err(|error| error.to_string())?
     };
     let details = read_context_menu_details(&target)?;
-    let items = get_visible_menu_items(app, &details)?;
-    if items.is_empty() {
-        return Ok(());
-    }
-
+    let items = if crate::extensions::webview_supports_extension_context_menus(window_label) {
+        get_visible_menu_items(app, &details)?
+    } else {
+        Vec::new()
+    };
     let native_items = unsafe { args.MenuItems() }.map_err(|error| error.to_string())?;
     let mut index = 0;
     unsafe {
@@ -135,6 +199,52 @@ fn handle_context_menu_requested(
         }
         index += 1;
     }
+
+    let inspect_item = create_native_item(
+        environment,
+        "Проверить",
+        COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_COMMAND,
+    )?;
+    let inspect_app = app.clone();
+    let inspect_label = window_label.to_string();
+    let handler = CustomItemSelectedEventHandler::create(Box::new(move |_, _| {
+        let app = inspect_app.clone();
+        let label = inspect_label.clone();
+        tauri::async_runtime::spawn(async move {
+            if let Err(error) =
+                crate::windows::open_program_devtools_for_window(app.clone(), label.clone()).await
+            {
+                eprintln!("[devtools] could not open DevTools for {label}: {error}");
+                let _ = app.emit_to(&label, "devtools-open-error", error);
+            }
+        });
+        Ok(())
+    }));
+    let mut token = 0;
+    unsafe {
+        inspect_item
+            .add_CustomItemSelected(&handler, &mut token)
+            .map_err(|error| error.to_string())?;
+        native_items
+            .InsertValueAtIndex(index, &inspect_item)
+            .map_err(|error| error.to_string())?;
+    }
+    index += 1;
+
+    if items.is_empty() {
+        return Ok(());
+    }
+    let separator = create_native_item(
+        environment,
+        "",
+        COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SEPARATOR,
+    )?;
+    unsafe {
+        native_items
+            .InsertValueAtIndex(index, &separator)
+            .map_err(|error| error.to_string())?;
+    }
+    index += 1;
 
     append_native_items(
         app,

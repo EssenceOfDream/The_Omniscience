@@ -27,7 +27,9 @@ pub(crate) mod componentextension_backends {
 pub(crate) mod windows_drag;
 
 use serde_json::json;
-use tauri::{Emitter, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, webview::PageLoadEvent};
+use tauri::{
+    Emitter, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, Wry, webview::PageLoadEvent,
+};
 
 use crate::{
     componentapp::componentapp_request,
@@ -70,8 +72,76 @@ use crate::{
     },
 };
 
+#[cfg(target_os = "windows")]
+fn configure_webview2_devtools_protocol() -> Result<(u16, String), String> {
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0))
+        .map_err(|error| format!("Could not reserve a local WebView2 DevTools port: {error}"))?;
+    let port = listener
+        .local_addr()
+        .map_err(|error| format!("Could not read the WebView2 DevTools port: {error}"))?
+        .port();
+    drop(listener);
+
+    let dev_port = std::env::var("OMNISCIENCE_DEV_PORT")
+        .ok()
+        .and_then(|value| value.parse::<u16>().ok())
+        .filter(|port| *port != 0)
+        .unwrap_or(1420);
+    let allowed_origins = format!("http://tauri.localhost,http://127.0.0.1:{dev_port}");
+    let arguments = format!(
+        "--autoplay-policy=no-user-gesture-required \
+         --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
+         --remote-debugging-address=127.0.0.1 \
+         --remote-debugging-port={port} \
+         --remote-allow-origins={allowed_origins}"
+    );
+    let existing = std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").unwrap_or_default();
+    let combined = if existing.trim().is_empty() {
+        arguments
+    } else {
+        format!("{} {arguments}", existing.trim())
+    };
+    unsafe {
+        std::env::set_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", &combined);
+    }
+    Ok((port, combined))
+}
+
+pub(crate) fn webview_window_builder<'a, M>(
+    manager: &'a M,
+    label: impl Into<String>,
+    url: WebviewUrl,
+) -> WebviewWindowBuilder<'a, Wry, M>
+where
+    M: Manager<Wry> + 'a,
+{
+    let builder = WebviewWindowBuilder::new(manager, label, url).devtools(false);
+    #[cfg(target_os = "windows")]
+    let builder = builder.additional_browser_args(
+        &std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").unwrap_or_default(),
+    );
+    builder
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(target_os = "windows")]
+    let (devtools_protocol_port, webview2_browser_arguments) =
+        match configure_webview2_devtools_protocol() {
+            Ok(configuration) => configuration,
+            Err(error) => {
+                eprintln!("[devtools] {error}");
+                (0, String::new())
+            }
+        };
+    #[cfg(not(target_os = "windows"))]
+    let devtools_protocol_port = 0;
+    let mut context = tauri::generate_context!();
+    #[cfg(target_os = "windows")]
+    for window in &mut context.config_mut().app.windows {
+        window.additional_browser_args = Some(webview2_browser_arguments.clone());
+    }
+
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(
@@ -79,7 +149,10 @@ pub fn run() {
                 .open_js_links_on_click(false)
                 .build(),
         )
-        .setup(|app| {
+        .setup(move |app| {
+            app.manage(crate::state::DevToolsProtocolPort(
+                devtools_protocol_port,
+            ));
             let mut runtime = start_node_bridge(app.handle()).map_err(std::io::Error::other)?;
             let extension_data = request_node(&mut runtime, "get-extension-runtime", json!({}))
                 .map_err(std::io::Error::other)?;
@@ -146,7 +219,7 @@ pub fn run() {
                         .query_pairs_mut()
                         .append_pair("extension", id);
                     let label = extension_background_window_label(id);
-                    WebviewWindowBuilder::new(
+                    webview_window_builder(
                         app,
                         label,
                         WebviewUrl::External(background_url),
@@ -186,6 +259,23 @@ pub fn run() {
             app.manage(ControlsCrossMode(std::sync::Mutex::new(false)));
             let geometry = configure_workspace_windows(app).map_err(std::io::Error::other)?;
             app.manage(geometry);
+            #[cfg(target_os = "windows")]
+            for (label, window) in app.webview_windows() {
+                if label.starts_with("root-")
+                    || label.starts_with("underlay-")
+                    || label.starts_with("program-devtools-")
+                    || label.starts_with("extension-background-")
+                {
+                    continue;
+                }
+                if let Err(error) =
+                    crate::windows::extension_context_menu::attach(&app.handle(), &window)
+                {
+                    eprintln!(
+                        "[devtools] could not attach context menu to {label}: {error}"
+                    );
+                }
+            }
             Ok(())
         })
         .on_page_load(|webview, payload| {
@@ -334,7 +424,7 @@ pub fn run() {
             decoration_state,
             decoration_ready,
         ])
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while building tauri application");
 
     app.run(|app, event| {

@@ -101,15 +101,21 @@ pub(crate) fn window_chrome_initialization_script(
     let mut script = String::from("(()=>{const settings=");
     script.push_str(&settings);
     script.push_str(
-        ";try{localStorage.setItem('__omni_settings__',JSON.stringify(settings));}catch(_){}\
-         const install=()=>{const root=document.documentElement;if(!root)return false;\
-         if(!document.getElementById('__omni_window_border__')){const border=document.createElement('div');\
-         border.id='__omni_window_border__';border.setAttribute('aria-hidden','true');\
-         Object.assign(border.style,{position:'fixed',inset:'0',border:'1px dashed #00ffff',\
-         boxSizing:'border-box',pointerEvents:'none',zIndex:'2147483647'});root.appendChild(border);}\
-         return true;};if(!install()){const observer=new MutationObserver(()=>{if(install())observer.disconnect();});\
-         observer.observe(document,{childList:true,subtree:true});}\
-         window.dispatchEvent(new CustomEvent('__omni_settings_updated__',{detail:settings}));})();",
+        ";try{localStorage.setItem('__omni_settings__',JSON.stringify(settings));}catch(_){}",
+    );
+    if target != "devtools" {
+        script.push_str(
+            "const install=()=>{const root=document.documentElement;if(!root)return false;\
+             if(!document.getElementById('__omni_window_border__')){const border=document.createElement('div');\
+             border.id='__omni_window_border__';border.setAttribute('aria-hidden','true');\
+             Object.assign(border.style,{position:'fixed',inset:'0',border:'1px dashed #00ffff',\
+             boxSizing:'border-box',pointerEvents:'none',zIndex:'2147483647'});root.appendChild(border);}\
+             return true;};if(!install()){const observer=new MutationObserver(()=>{if(install())observer.disconnect();});\
+             observer.observe(document,{childList:true,subtree:true});}",
+        );
+    }
+    script.push_str(
+        "window.dispatchEvent(new CustomEvent('__omni_settings_updated__',{detail:settings}));})();",
     );
     if let Some(extension_script) = EXTENSION_INIT_SCRIPT.get() {
         let target = serde_json::to_string(target)
@@ -192,5 +198,14 @@ mod tests {
 
         assert!(script.contains("__omni_settings_updated__"));
         assert!(script.contains("__omni_window_border__"));
+    }
+
+    #[test]
+    fn devtools_frontend_does_not_get_an_in_page_window_border() {
+        let settings = serde_json::json!({ "enabled": true });
+        let script = window_chrome_initialization_script(&settings, "devtools").unwrap();
+
+        assert!(script.contains("__omni_settings_updated__"));
+        assert!(!script.contains("__omni_window_border__"));
     }
 }

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:net';
+import { createServer as createHttpServer } from 'node:http';
 import { mkdtemp, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import vm from 'node:vm';
 import os from 'node:os';
@@ -8,12 +9,65 @@ import path from 'node:path';
 import { WebSocket } from 'ws';
 import { handleRequest, startFileServer } from './bridge.mjs';
 import getExtensionRuntime from './getExtensionRuntime.mjs';
+import getDevtoolsTarget, { resolveDevtoolsTarget } from './devtoolsTarget.mjs';
 import loadExtension from './loadExtension.mjs';
 import { resolveSettingValues } from '../src/componentextensions/shared/settingValues.js';
 import { zipAndSplit } from '../componentapps/omni-archiver/zip.js';
 import buildComponentApps from '../main/vite_build.js';
 import { resolveForDisplay } from '../src/viewRuntime/paths.js';
 import shortcutFromKeyboardEvent from '../componentapps/desktop/components/FileView/shortcutFromKeyboardEvent.mjs';
+
+test('resolves only a unique loopback WebView2 DevTools target', () => {
+  const target = {
+    type: 'page',
+    id: 'target-id',
+    url: 'http://tauri.localhost/componentapps/example/index.html',
+    webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/target-id',
+  };
+  assert.deepEqual(resolveDevtoolsTarget([target], target.url, 9222), {
+    id: 'target-id',
+    websocketPath: '127.0.0.1:9222/devtools/page/target-id',
+  });
+  assert.throws(() => resolveDevtoolsTarget([], target.url, 9222), /Could not find/);
+  assert.throws(() => resolveDevtoolsTarget([target, target], target.url, 9222), /Multiple/);
+  assert.throws(() => resolveDevtoolsTarget([{
+    ...target,
+    webSocketDebuggerUrl: 'ws://192.0.2.1:9222/devtools/page/target-id',
+  }], target.url, 9222), /unsafe/);
+});
+
+test('reads the selected target from the local WebView2 debugging endpoint', async () => {
+  const target = {
+    type: 'page',
+    id: 'target-id',
+    url: 'http://tauri.localhost/componentapps/example/index.html',
+    webSocketDebuggerUrl: 'ws://127.0.0.1:0/devtools/page/target-id',
+  };
+  const server = createHttpServer((request, response) => {
+    assert.equal(request.url, '/json/list');
+    response.writeHead(200, { 'Content-Type': 'application/json' });
+    response.end(JSON.stringify([{
+      ...target,
+      webSocketDebuggerUrl: `ws://127.0.0.1:${server.address().port}/devtools/page/target-id`,
+    }]));
+  });
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+
+  try {
+    const port = server.address().port;
+    assert.deepEqual(await getDevtoolsTarget(port, target.url), {
+      id: target.id,
+      websocketPath: `127.0.0.1:${port}/devtools/page/target-id`,
+    });
+  } finally {
+    await new Promise((resolve, reject) => {
+      server.close((error) => error ? reject(error) : resolve());
+    });
+  }
+});
 
 test('maps file-manager keyboard shortcuts without intercepting text editing', () => {
   assert.deepEqual(shortcutFromKeyboardEvent({ key: 'с', code: 'KeyC', ctrlKey: true }), {
@@ -346,9 +400,10 @@ test('discovers componentextensions separately and exposes their privileged brid
   }
 });
 
-test('enables Omni Theme on componentextension pages', async () => {
+test('enables Omni Theme on componentextension and DevTools pages', async () => {
   const extension = await loadExtension(process.cwd(), 'omni-theme');
   assert.equal(extension.targets.componentextensions, true);
+  assert.equal(extension.targets.devtools, true);
 });
 
 test('componentextension settings use defaults without overriding saved false values', () => {

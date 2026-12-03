@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 
 use serde_json::{Value, json};
 use tauri::{
@@ -19,9 +19,9 @@ use windows::Win32::{
 
 use crate::{
     state::{
-        ManagedProgramWindow, ProgramWindowDecorationsReady, ProgramWindowIcons,
-        ProgramWindowRestoreBounds, ProgramWindowSettings, ProgramWindowTaskbarIcons, WindowBounds,
-        WorkspaceGeometry, window_backdrop_effects,
+        DevToolsProtocolPort, ManagedProgramWindow, ProgramWindowDecorationsReady,
+        ProgramWindowIcons, ProgramWindowRestoreBounds, ProgramWindowSettings,
+        ProgramWindowTaskbarIcons, WindowBounds, WorkspaceGeometry, window_backdrop_effects,
     },
     theme::{current_theme_settings, window_chrome_initialization_script},
     workspace::set_windows_shell_layer,
@@ -30,7 +30,7 @@ use crate::{
 #[cfg(target_os = "windows")]
 mod explorer_fullscreen;
 #[cfg(target_os = "windows")]
-mod extension_context_menu;
+pub(crate) mod extension_context_menu;
 #[cfg(target_os = "windows")]
 mod fullscreen_monitor_bounds;
 #[cfg(target_os = "windows")]
@@ -81,7 +81,7 @@ fn build_root_window(app: &AppHandle, label: &str) -> Result<WebviewWindow, Stri
     let blank = tauri::Url::parse("about:blank")
         .map_err(|error| format!("Could not build blank URL for {label}: {error}"))?;
 
-    let builder = WebviewWindowBuilder::new(app, label, WebviewUrl::External(blank))
+    let builder = crate::webview_window_builder(app, label, WebviewUrl::External(blank))
         .title("")
         .inner_size(1.0, 1.0)
         .position(0.0, 0.0)
@@ -134,6 +134,75 @@ fn configure_overlay_builder<'a>(
         .transparent(true)
         .shadow(false)
         .effects(window_backdrop_effects())
+}
+
+#[cfg(target_os = "windows")]
+fn devtools_window_placement(
+    target: &WebviewWindow,
+    label: &str,
+) -> Result<Option<WindowBounds>, String> {
+    let hwnd = target
+        .hwnd()
+        .map_err(|error| format!("Could not read {label} window handle: {error}"))?;
+    let work_area = monitor_bounds::get_monitor_work_area(hwnd.0 as usize, label)?;
+    let target_position = target
+        .outer_position()
+        .map_err(|error| format!("Could not read {label} window position: {error}"))?;
+    let target_size = target
+        .outer_size()
+        .map_err(|error| format!("Could not read {label} window size: {error}"))?;
+    let scale_factor = target
+        .scale_factor()
+        .map_err(|error| format!("Could not read {label} window scale: {error}"))?;
+
+    let work_left = i64::from(work_area.left);
+    let work_right = i64::from(work_area.right);
+    let work_top = i64::from(work_area.top);
+    let work_bottom = i64::from(work_area.bottom);
+    let work_width = work_right - work_left;
+    let work_height = work_bottom - work_top;
+    let minimum_width = (480.0 * scale_factor).ceil() as i64;
+    let minimum_height = (320.0 * scale_factor).ceil() as i64;
+    if work_width < minimum_width || work_height < minimum_height {
+        return Ok(None);
+    }
+
+    let target_left = i64::from(target_position.x);
+    let target_right = target_left + i64::from(target_size.width);
+    let right_space = (work_right - target_right).max(0);
+    let left_space = (target_left - work_left).max(0);
+    let (left, available_width) = if right_space >= minimum_width {
+        (target_right, right_space)
+    } else if left_space >= minimum_width {
+        (target_left - left_space, left_space)
+    } else {
+        return Ok(None);
+    };
+
+    let max_width = (1200.0 * scale_factor).ceil() as i64;
+    let width = available_width.min(max_width);
+    let height = i64::from(target_size.height).min(work_height).max(minimum_height);
+    let top = i64::from(target_position.y)
+        .max(work_top)
+        .min(work_bottom - height);
+    let left = i32::try_from(left)
+        .map_err(|_| format!("Invalid DevTools window position for {label}"))?;
+    let top = i32::try_from(top)
+        .map_err(|_| format!("Invalid DevTools window position for {label}"))?;
+    let width = u32::try_from(width)
+        .map_err(|_| format!("Invalid DevTools window width for {label}"))?;
+    let height = u32::try_from(height)
+        .map_err(|_| format!("Invalid DevTools window height for {label}"))?;
+    let position =
+        tauri::PhysicalPosition::new(left, top).to_logical::<f64>(scale_factor);
+    let size = tauri::PhysicalSize::new(width, height).to_logical::<f64>(scale_factor);
+
+    Ok(Some(WindowBounds {
+        x: position.x,
+        y: position.y,
+        width: size.width,
+        height: size.height,
+    }))
 }
 
 pub(crate) fn build_managed_program_window<'a>(
@@ -193,9 +262,9 @@ pub(crate) fn build_managed_program_window<'a>(
     };
 
     #[cfg(target_os = "windows")]
-    if crate::extensions::webview_supports_extension_context_menus(&label) {
+    if !label.starts_with("program-devtools-") {
         if let Err(error) = extension_context_menu::attach(app, &window) {
-            eprintln!("[extensions] could not initialize native context menu: {error}");
+            eprintln!("[devtools] could not initialize native context menu: {error}");
         }
     }
 
@@ -552,7 +621,7 @@ fn build_decoration_window(app: &AppHandle, main_label: &str) -> Result<WebviewW
     let theme_settings = current_theme_settings(app)?;
     let chrome = window_chrome_initialization_script(&theme_settings, "shell")?;
 
-    let decoration = WebviewWindowBuilder::new(
+    let decoration = crate::webview_window_builder(
         app,
         label.clone(),
         WebviewUrl::App(PathBuf::from("decoration.html")),
@@ -577,6 +646,10 @@ fn build_decoration_window(app: &AppHandle, main_label: &str) -> Result<WebviewW
 
     #[cfg(target_os = "windows")]
     set_window_no_activate(&decoration, &label)?;
+    #[cfg(target_os = "windows")]
+    if let Err(error) = extension_context_menu::attach(app, &decoration) {
+        eprintln!("[devtools] could not attach context menu to {label}: {error}");
+    }
 
     Ok(decoration)
 }
@@ -731,7 +804,7 @@ fn build_underlay_window(
     let chrome = window_chrome_initialization_script(&theme_settings, "shell")?;
 
     let underlay =
-        WebviewWindowBuilder::new(app, label, WebviewUrl::App(PathBuf::from("underlay.html")))
+        crate::webview_window_builder(app, label, WebviewUrl::App(PathBuf::from("underlay.html")))
             .title("")
             .position(x, y)
             .inner_size(width, height)
@@ -781,7 +854,9 @@ pub(crate) fn decoration_close(app: AppHandle, main_label: String) -> Result<(),
 fn eval_in_program_window(app: &AppHandle, main_label: &str, script: &str) -> Result<(), String> {
     get_program_window(app, main_label)?
         .eval(script)
-        .map_err(|error| format!("Could not execute decoration navigation in {main_label}: {error}"))
+        .map_err(|error| {
+            format!("Could not execute decoration navigation in {main_label}: {error}")
+        })
 }
 
 #[tauri::command]
@@ -800,7 +875,11 @@ pub(crate) fn decoration_reload(app: AppHandle, main_label: String) -> Result<()
 }
 
 #[tauri::command]
-pub(crate) fn decoration_navigate(app: AppHandle, main_label: String, target: String) -> Result<(), String> {
+pub(crate) fn decoration_navigate(
+    app: AppHandle,
+    main_label: String,
+    target: String,
+) -> Result<(), String> {
     let trimmed = target.trim();
     if trimmed.is_empty() {
         return Ok(());
@@ -962,13 +1041,12 @@ pub(crate) async fn open_window_settings(app: AppHandle, label: String) -> Resul
         .map_err(|error| format!("Could not encode target window label: {error}"))?;
     let theme_settings = current_theme_settings(&app)?;
     let initialization_script = window_chrome_initialization_script(&theme_settings, "shell")?;
-    let settings = WebviewWindowBuilder::new(
+    let settings = crate::webview_window_builder(
         &app,
         "window-settings",
         WebviewUrl::App(PathBuf::from("window-settings.html")),
     )
     .title("Параметры окна")
-    .devtools(true)
     .center()
     .inner_size(340.0, 360.0)
     .decorations(false)
@@ -983,6 +1061,8 @@ pub(crate) async fn open_window_settings(app: AppHandle, label: String) -> Resul
     ))
     .build()
     .map_err(|error| format!("Could not create window settings: {error}"))?;
+    #[cfg(target_os = "windows")]
+    extension_context_menu::attach(&app, &settings)?;
     set_windows_shell_layer(&app, &settings, "top")
 }
 
@@ -1198,8 +1278,120 @@ pub(crate) fn reload_program_window(app: AppHandle, label: String) -> Result<(),
 }
 
 #[tauri::command]
-pub(crate) fn open_program_devtools(app: AppHandle, label: String) -> Result<(), String> {
-    get_program_window(&app, &label)?.open_devtools();
+pub(crate) async fn open_program_devtools(
+    app: AppHandle,
+    window: WebviewWindow,
+    label: String,
+) -> Result<(), String> {
+    if window.label() != "window-settings" && window.label() != label {
+        return Err("A window can only open DevTools for itself".to_string());
+    }
+    open_program_devtools_for_window(app, label).await
+}
+
+pub(crate) async fn open_program_devtools_for_window(
+    app: AppHandle,
+    label: String,
+) -> Result<(), String> {
+    if label.starts_with("program-devtools-")
+        || label.starts_with("root-")
+        || label.starts_with("underlay-")
+        || label.starts_with("extension-background-")
+    {
+        return Err(
+            "This window cannot be inspected with the custom DevTools frontend".to_string(),
+        );
+    }
+    let target = app
+        .get_webview_window(&label)
+        .ok_or_else(|| format!("Window {label} is no longer open"))?;
+    let devtools_label = format!("program-devtools-{label}");
+    if let Some(window) = app.get_webview_window(&devtools_label) {
+        window
+            .set_focus()
+            .map_err(|error| format!("Could not focus DevTools for {label}: {error}"))?;
+        return Ok(());
+    }
+    let state = app.state::<crate::node::NodeBridge>();
+    let cdp_port = app.state::<DevToolsProtocolPort>();
+    if cdp_port.0 == 0 {
+        return Err(
+            "The WebView2 remote debugging endpoint is unavailable. Check the application log."
+                .to_string(),
+        );
+    }
+
+    let frontend_page = crate::node::runtime_root(&app)?
+        .join("public")
+        .join("omniscience")
+        .join("devtools-frontend")
+        .join("devtools_app.html");
+    if !frontend_page.is_file() {
+        return Err(
+            "The local Chrome DevTools frontend is not built. Set ".to_string()
+                + "CHROME_DEVTOOLS_FRONTEND_ROOT and run `npm run build:chrome-devtools`.",
+        );
+    }
+
+    let target_url = target
+        .url()
+        .map_err(|error| format!("Could not read the target URL for {label}: {error}"))?
+        .to_string();
+    let target_info = crate::node::call_node(
+        Arc::clone(&state.0),
+        "get-devtools-target".to_string(),
+        json!({ "port": cdp_port.0, "targetUrl": target_url }),
+    )
+    .await?;
+    let websocket_path = target_info
+        .get("websocketPath")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "WebView2 returned no DevTools WebSocket path".to_string())?;
+    let target_title = target
+        .title()
+        .map_err(|error| format!("Could not read the target title for {label}: {error}"))?;
+    let title = format!("Developer Tools - {target_title}");
+    let theme_settings = current_theme_settings(&app)?;
+    #[cfg(target_os = "windows")]
+    let placement = devtools_window_placement(&target, &label)?;
+    let frontend_url = if cfg!(debug_assertions) {
+        let dev_port = std::env::var("OMNISCIENCE_DEV_PORT")
+            .ok()
+            .and_then(|value| value.parse::<u16>().ok())
+            .filter(|port| *port != 0)
+            .unwrap_or(1420);
+        tauri::Url::parse(&format!(
+            "http://127.0.0.1:{dev_port}/omniscience/devtools-frontend/devtools_app.html"
+        ))
+    } else {
+        tauri::Url::parse("http://tauri.localhost/omniscience/devtools-frontend/devtools_app.html")
+    }
+    .map_err(|error| format!("Could not build the local DevTools URL: {error}"))?;
+    let mut frontend_url = frontend_url;
+    frontend_url
+        .query_pairs_mut()
+        .append_pair("ws", websocket_path);
+    let initialization_script = window_chrome_initialization_script(&theme_settings, "devtools")?;
+    let builder = crate::webview_window_builder(
+        &app,
+        devtools_label.clone(),
+        WebviewUrl::External(frontend_url),
+    )
+    .title(&title)
+    .decorations(false)
+    .transparent(false)
+    .initialization_script(initialization_script);
+    #[cfg(target_os = "windows")]
+    let builder = if let Some(placement) = placement {
+        builder
+            .position(placement.x, placement.y)
+            .inner_size(placement.width, placement.height)
+    } else {
+        builder.inner_size(1200.0, 800.0).center()
+    };
+    #[cfg(not(target_os = "windows"))]
+    let builder = builder.inner_size(1200.0, 800.0).center();
+    build_managed_program_window(&app, devtools_label, builder, &title, None, true, true)?;
     Ok(())
 }
 

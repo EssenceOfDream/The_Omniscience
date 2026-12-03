@@ -329,6 +329,11 @@ pub(crate) async fn node_request(
     {
         return Err("Node.js access is unavailable to this window".to_string());
     }
+    if method == "get-devtools-target" {
+        return Err(
+            "WebView2 DevTools target lookup is reserved for the application host".to_string(),
+        );
+    }
     #[cfg(target_os = "windows")]
     if method == "manage-native-window" || method == "manage-hidden-window" {
         return windows_window_management::manage_window(

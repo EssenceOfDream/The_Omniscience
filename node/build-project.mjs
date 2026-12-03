@@ -20,6 +20,11 @@ global.paths = {
 const buildModule = await import(pathToFileURL(path.join(projectRoot, 'main', 'vite_build.js')));
 await buildModule.default();
 
+if (process.env.CHROME_DEVTOOLS_FRONTEND_ROOT
+  && process.env.OMNISCIENCE_DEVTOOLS_FRONTEND_PREPARED !== '1') {
+  await import('./buildChromeDevtools.mjs');
+}
+
 await cp(path.join(projectRoot, 'extensions'), path.join(buildDir, 'extensions'), {
   recursive: true,
   force: true,

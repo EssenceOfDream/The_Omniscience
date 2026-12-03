@@ -1,4 +1,5 @@
 import getExtensionRuntime from './getExtensionRuntime.mjs';
+import getDevtoolsTarget from './devtoolsTarget.mjs';
 import invokeComponentappIpc from './invokeComponentappIpc.mjs';
 
 export default async function (request, context) {
@@ -13,6 +14,9 @@ export default async function (request, context) {
   }
   if (request?.method === 'get-extension-runtime') {
     return getExtensionRuntime(projectRoot, context?.fileServerUrl);
+  }
+  if (request?.method === 'get-devtools-target') {
+    return getDevtoolsTarget(request.payload?.port, request.payload?.targetUrl);
   }
   if (request?.method === 'componentapp-ipc') {
     return invokeComponentappIpc(request.payload, context);
