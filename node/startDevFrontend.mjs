@@ -18,7 +18,7 @@ function runNode(args) {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, args, {
       cwd: projectRoot,
-      env: process.env,
+      env: { ...process.env, OMNISCIENCE_DEV_SERVER: '1' },
       stdio: 'inherit',
     });
     buildProcess = child;

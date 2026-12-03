@@ -3,7 +3,9 @@ import {
   Box, Button, TextField, Typography, IconButton, Dialog,
   DialogTitle, DialogContent, DialogActions
 } from '@mui/material';
-import { CheckCircle, Cancel, Close } from '@mui/icons-material';
+import CheckCircle from '@mui/icons-material/CheckCircle';
+import Cancel from '@mui/icons-material/Cancel';
+import Close from '@mui/icons-material/Close';
 
 const ConnectionPanel = ({ connected, activePort, onCreateServer, onJoinServer, onDisconnect }) => {
   const [mode, setMode] = useState(null); // 'host' или 'join'

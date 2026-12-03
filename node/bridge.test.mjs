@@ -13,6 +13,7 @@ import getDevtoolsTarget, { resolveDevtoolsTarget } from './devtoolsTarget.mjs';
 import loadExtension from './loadExtension.mjs';
 import patchChromeDevtoolsCsp from './patchChromeDevtoolsCsp.mjs';
 import patchChromeDevtoolsHost from './patchChromeDevtoolsHost.mjs';
+import { getOmniscienceProcessTerminationOrder } from './terminateOmniscienceProcesses.mjs';
 import { resolveSettingValues } from '../src/componentextensions/shared/settingValues.js';
 import { zipAndSplit } from '../componentapps/omni-archiver/zip.js';
 import buildComponentApps from '../main/vite_build.js';
@@ -25,6 +26,93 @@ function readyTauriInternals() {
     transformCallback() {},
   };
 }
+
+test('selects Omniscience processes and their children without stopping unrelated apps', () => {
+  const processes = [{
+    pid: 100,
+    parentPid: 1,
+    name: 'node.exe',
+    commandLine: 'node node/tauri.mjs dev',
+  }, {
+    pid: 98,
+    parentPid: 1,
+    name: 'node.exe',
+    commandLine: 'node "C:\\Other Copy\\node\\tauri.mjs" dev',
+  }, {
+    pid: 99,
+    parentPid: 100,
+    name: 'node.exe',
+    commandLine: 'node node_modules/@tauri-apps/cli/tauri.js dev',
+  }, {
+    pid: 101,
+    parentPid: 99,
+    name: 'The_Omniscience.exe',
+    commandLine: '"C:\\Apps\\The_Omniscience.exe"',
+  }, {
+    pid: 102,
+    parentPid: 101,
+    name: 'node.exe',
+    commandLine: 'node node-bridge.mjs',
+  }, {
+    pid: 90,
+    parentPid: 1,
+    name: 'node.exe',
+    commandLine: 'node node/start.mjs --omniscience-internal-start',
+  }, {
+    pid: 91,
+    parentPid: 1,
+    name: 'node.exe',
+    commandLine: 'node node/start.mjs',
+  }, {
+    pid: 92,
+    parentPid: 90,
+    name: 'node.exe',
+    commandLine: 'node node/tauri.mjs dev',
+  }, {
+    pid: 201,
+    parentPid: 99,
+    name: 'node.exe',
+    commandLine: 'node node/startDevFrontend.mjs',
+  }, {
+    pid: 202,
+    parentPid: 201,
+    name: 'node.exe',
+    commandLine: 'node vite.js',
+  }, {
+    pid: 301,
+    parentPid: 1,
+    name: 'node.exe',
+    commandLine: 'node unrelated-project/devServer.mjs',
+  }];
+
+  const order = getOmniscienceProcessTerminationOrder(processes, 999).map(({ pid }) => pid);
+  assert.deepEqual([...order].sort((left, right) => left - right), [90, 92, 98, 99, 100, 101, 102, 201, 202]);
+  assert.ok(!order.includes(91));
+  for (const [child, parent] of [[92, 90], [99, 100], [101, 99], [102, 101], [201, 99], [202, 201]]) {
+    assert.ok(order.indexOf(child) < order.indexOf(parent));
+  }
+});
+
+test('does not stop the current launcher or its ancestors', () => {
+  const processes = [{
+    pid: 10,
+    parentPid: 1,
+    name: 'node.exe',
+    commandLine: 'node node/start.mjs --omniscience-internal-start',
+  }, {
+    pid: 11,
+    parentPid: 10,
+    name: 'node.exe',
+    commandLine: 'node node/tauri.mjs dev',
+  }, {
+    pid: 12,
+    parentPid: 11,
+    name: 'node.exe',
+    commandLine: 'node node/startDevFrontend.mjs',
+  }];
+
+  assert.deepEqual(getOmniscienceProcessTerminationOrder(processes, 11), []);
+});
 
 test('resolves only a unique loopback WebView2 DevTools target', () => {
   const target = {
@@ -1162,7 +1250,7 @@ test('loads a legacy MV3 worker, permissions, and multiple content scripts uncha
   }
 });
 
-test('loads the unmodified official React DevTools extension for standalone DevTools panels', async () => {
+test('loads React DevTools with its hook installed at document start', async () => {
   const extensions = await getExtensionRuntime(
     process.cwd(),
     'http://127.0.0.1:12345',
@@ -1175,7 +1263,9 @@ test('loads the unmodified official React DevTools extension for standalone DevT
     serviceWorker: 'build/background.js',
     type: 'classic',
   });
-  assert.equal(reactDevtools.contentScripts[0].js.length, 1);
+  assert.equal(reactDevtools.contentScripts.length, 2);
+  assert.equal(reactDevtools.contentScripts[1].runAt, 'document_start');
+  assert.match(reactDevtools.contentScripts[1].js[0], /__REACT_DEVTOOLS_GLOBAL_HOOK__/);
   assert.match(reactDevtools.resourceBaseUrl, /^http:\/\/ext-[a-f0-9]{20}\.localhost:12345$/);
 });
 
@@ -1292,13 +1382,19 @@ test('builds TypeScript componentapps from both roots without leaving generated 
   const previousPaths = global.paths;
   const currentPath = path.join(root, 'componentapps', 'current-ts');
   const legacyPath = path.join(root, 'legacy', 'componentapps', 'legacy-ts');
+  const encryptionPath = path.join(root, 'componentextensions', 'encryption');
+  const generatedPublicPath = path.join(root, 'public', 'omniscience');
   const distPath = path.join(root, 'dist');
   try {
     for (const directory of [
       path.join(root, 'src'),
       path.join(root, 'public'),
+      path.join(root, 'public', 'images'),
+      generatedPublicPath,
       path.join(root, 'themes'),
       path.join(root, 'webapps'),
+      encryptionPath,
+      path.join(encryptionPath, 'contents'),
       currentPath,
       legacyPath,
     ]) {
@@ -1311,6 +1407,14 @@ test('builds TypeScript componentapps from both roots without leaving generated 
     await writeFile(
       path.join(legacyPath, 'Index.ts'),
       'const label: string = "legacy"; document.body.textContent = label;',
+    );
+    await writeFile(path.join(root, 'public', 'images', 'shell.svg'), '<svg/>');
+    await writeFile(path.join(generatedPublicPath, 'stale-build.js'), 'stale');
+    await writeFile(path.join(encryptionPath, 'manifest.json'), '{"manifest_version":3}');
+    await writeFile(path.join(encryptionPath, 'index.html'), '<!doctype html><html></html>');
+    await writeFile(
+      path.join(encryptionPath, 'contents', 'encrypt.js'),
+      'globalThis.encryptionBundleTest = true;',
     );
     global.paths = {
       projectRoot: root,
@@ -1330,6 +1434,26 @@ test('builds TypeScript componentapps from both roots without leaving generated 
       );
       assert.match(html, /<script type="module"/);
     }
+    assert.equal(
+      await readFile(path.join(distPath, 'images', 'shell.svg'), 'utf8'),
+      '<svg/>',
+    );
+    await assert.rejects(stat(path.join(distPath, 'omniscience', 'stale-build.js')));
+    await assert.rejects(stat(path.join(
+      distPath,
+      'componentextensions',
+      'encryption',
+      'bundles',
+      'omniscience',
+      'stale-build.js',
+    )));
+    await stat(path.join(
+      distPath,
+      'componentextensions',
+      'encryption',
+      'bundles',
+      'encrypt.js',
+    ));
     await assert.rejects(stat(path.join(root, 'componentapps', 'legacy-ts')));
     await assert.rejects(stat(path.join(currentPath, 'index.html')));
   } finally {

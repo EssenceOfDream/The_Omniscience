@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
+import { terminateExistingOmniscienceProcesses } from './terminateOmniscienceProcesses.mjs';
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const require = createRequire(import.meta.url);
@@ -51,6 +52,13 @@ if (args[0] === 'dev') {
     : {};
   if (!existingConfig || typeof existingConfig !== 'object' || Array.isArray(existingConfig)) {
     throw new Error('TAURI_CONFIG must contain a JSON object.');
+  }
+
+  const stoppedProcesses = await terminateExistingOmniscienceProcesses();
+  if (stoppedProcesses > 0) {
+    console.log(`[tauri] Stopped ${stoppedProcesses} existing Omniscience process(es).`);
+  } else {
+    console.log('[tauri] No existing Omniscience processes matched the cleanup filter.');
   }
 
   const requestedPort = Number.parseInt(process.env.OMNISCIENCE_DEV_PORT ?? '', 10);

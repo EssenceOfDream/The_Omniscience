@@ -32,19 +32,17 @@ await cp(path.join(projectRoot, 'extensions'), path.join(buildDir, 'extensions')
 
 const publicAssets = path.join(projectRoot, 'public', 'omniscience');
 const bundledAssets = path.join(projectRoot, 'dist', 'omniscience');
-await Promise.all([
-  mkdir(publicAssets, { recursive: true }),
-  mkdir(bundledAssets, { recursive: true }),
-]);
-for (const root of [publicAssets, bundledAssets]) {
+const outputRoots = process.env.OMNISCIENCE_DEV_SERVER === '1'
+  ? [publicAssets]
+  : [publicAssets, bundledAssets];
+await Promise.all(outputRoots.map((root) => mkdir(root, { recursive: true })));
+for (const root of outputRoots) {
   await Promise.all(['extensions', 'componentextensions'].map((category) =>
     rm(path.join(root, category), { recursive: true, force: true })));
 }
 const backgroundPage = path.join(scriptDir, 'extension-background.html');
-await Promise.all([
-  cp(backgroundPage, path.join(publicAssets, 'extension-background.html'), { force: true }),
-  cp(backgroundPage, path.join(bundledAssets, 'extension-background.html'), { force: true }),
-]);
+await Promise.all(outputRoots.map((root) =>
+  cp(backgroundPage, path.join(root, 'extension-background.html'), { force: true })));
 for (const directory of [
   'assets',
   'componentapps',
@@ -57,8 +55,6 @@ for (const directory of [
 ]) {
   const source = path.join(buildDir, directory);
   if (!existsSync(source)) continue;
-  await Promise.all([
-    cp(source, path.join(publicAssets, directory), { recursive: true, force: true }),
-    cp(source, path.join(bundledAssets, directory), { recursive: true, force: true }),
-  ]);
+  await Promise.all(outputRoots.map((root) =>
+    cp(source, path.join(root, directory), { recursive: true, force: true })));
 }

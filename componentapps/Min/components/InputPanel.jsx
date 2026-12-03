@@ -1,6 +1,7 @@
 import React, { useRef } from 'react';
 import { Paper, IconButton, TextField } from '@mui/material';
-import { Send as SendIcon, AttachFile as AttachFileIcon } from '@mui/icons-material';
+import SendIcon from '@mui/icons-material/Send';
+import AttachFileIcon from '@mui/icons-material/AttachFile';
 
 const InputPanel = ({ text, onTextChange, onSend, onFileSelect }) => {
   const fileInputRef = useRef(null);

@@ -23,20 +23,18 @@ import {
   Typography,
 } from '@mui/material';
 import { createTheme } from '@mui/material/styles';
-import {
-  Bluetooth as BluetoothIcon,
-  BluetoothDisabled as BluetoothDisabledIcon,
-  CheckCircle as ConnectedIcon,
-  Devices as DevicesIcon,
-  Lock as LockIcon,
-  PowerSettingsNew as PowerIcon,
-  Refresh as RefreshIcon,
-  Router as RouterIcon,
-  Search as SearchIcon,
-  SignalWifi4Bar as SignalIcon,
-  Wifi as WifiIcon,
-  WifiOff as WifiOffIcon,
-} from '@mui/icons-material';
+import BluetoothIcon from '@mui/icons-material/Bluetooth';
+import BluetoothDisabledIcon from '@mui/icons-material/BluetoothDisabled';
+import ConnectedIcon from '@mui/icons-material/CheckCircle';
+import DevicesIcon from '@mui/icons-material/Devices';
+import LockIcon from '@mui/icons-material/Lock';
+import PowerIcon from '@mui/icons-material/PowerSettingsNew';
+import RefreshIcon from '@mui/icons-material/Refresh';
+import RouterIcon from '@mui/icons-material/Router';
+import SearchIcon from '@mui/icons-material/Search';
+import SignalIcon from '@mui/icons-material/SignalWifi4Bar';
+import WifiIcon from '@mui/icons-material/Wifi';
+import WifiOffIcon from '@mui/icons-material/WifiOff';
 
 const theme = createTheme({
   palette: {

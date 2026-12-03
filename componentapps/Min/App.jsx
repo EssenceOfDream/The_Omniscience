@@ -3,7 +3,9 @@ import {
   AppBar, Toolbar, Typography, Box, Button, IconButton,
   Menu, MenuItem, Avatar, Snackbar, Alert
 } from '@mui/material';
-import { Phone, ScreenShare, Stop } from '@mui/icons-material';
+import Phone from '@mui/icons-material/Phone';
+import ScreenShare from '@mui/icons-material/ScreenShare';
+import Stop from '@mui/icons-material/Stop';
 import ConnectionPanel from './components/ConnectionPanel';
 import MessageList from './components/MessageList';
 import InputPanel from './components/InputPanel';

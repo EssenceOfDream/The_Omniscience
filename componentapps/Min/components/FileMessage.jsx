@@ -2,14 +2,12 @@ import React from 'react';
 import {
   Box, Typography, Paper, IconButton, CircularProgress, Chip
 } from '@mui/material';
-import {
-  Download as DownloadIcon,
-  CheckCircle as CheckCircleIcon,
-  Image as ImageIcon,
-  VideoFile as VideoIcon,
-  AudioFile as AudioIcon,
-  InsertDriveFile as FileIcon,
-} from '@mui/icons-material';
+import DownloadIcon from '@mui/icons-material/Download';
+import CheckCircleIcon from '@mui/icons-material/CheckCircle';
+import ImageIcon from '@mui/icons-material/Image';
+import VideoIcon from '@mui/icons-material/VideoFile';
+import AudioIcon from '@mui/icons-material/AudioFile';
+import FileIcon from '@mui/icons-material/InsertDriveFile';
 import { formatSize } from '../utils/helpers';
 
 const typeIcons = {

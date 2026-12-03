@@ -140,6 +140,7 @@ async function bundleEncryptionContentScript(rootDir, distDir) {
   await build({
     configFile: false,
     root: rootDir,
+    publicDir: false,
     logLevel: 'warn',
     build: {
       outDir: path.join(distDir, 'componentextensions', 'encryption', 'bundles'),
@@ -152,6 +153,21 @@ async function bundleEncryptionContentScript(rootDir, distDir) {
       },
     },
   });
+}
+
+function prepareBuildPublicDir(publicDir, distDir) {
+  const buildPublicDir = fs.mkdtempSync(path.join(path.dirname(distDir), 'project-public-'));
+  if (!fs.existsSync(publicDir)) return buildPublicDir;
+
+  for (const entry of fs.readdirSync(publicDir, { withFileTypes: true })) {
+    if (entry.name.toLowerCase() === 'omniscience') continue;
+    fs.cpSync(
+      path.join(publicDir, entry.name),
+      path.join(buildPublicDir, entry.name),
+      { recursive: true, force: true },
+    );
+  }
+  return buildPublicDir;
 }
 
 function findModuleFile(candidate) {
@@ -230,6 +246,7 @@ export default async function () {
     rootDir,
     'componentextensions',
   );
+  const buildPublicDir = prepareBuildPublicDir(publicDir, distDir);
   const input = {};
   for (const app of [...preparedApps, ...preparedComponentExtensions]) {
     if (fs.existsSync(app.htmlPath)) {
@@ -265,7 +282,7 @@ export default async function () {
           }],
         },
       },
-      publicDir: path.join(rootDir, 'public'),
+      publicDir: buildPublicDir,
       plugins: [
         {
           name: 'copy-webapps',
@@ -288,6 +305,7 @@ export default async function () {
       outputs: collectOutputFiles(distDir),
     }));
   } finally {
+    fs.rmSync(buildPublicDir, { recursive: true, force: true });
     for (const app of preparedApps) {
       if (app.cleanupHtml) fs.rmSync(app.htmlPath, { force: true });
       if (app.cleanupDirectory) fs.rmSync(app.appDir, { recursive: true, force: true });

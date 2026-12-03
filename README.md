@@ -23,6 +23,9 @@ Windows executable, run `npm run build`; the resulting
 `src-tauri/target/release/The_Omniscience.exe` includes the Node.js sidecar and
 its runtime files. On first launch, the sidecar is extracted under the app's
 local AppData directory. WebView2 remains a Windows system requirement.
+Before starting the dev app, the Tauri launcher stops existing Omniscience
+instances and their child processes, including instances launched from other
+copies of the project.
 
 The app builds the copied web assets, starts a persistent Node.js sidecar for
 the remaining Node-backed services, and creates three separate workspace

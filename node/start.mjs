@@ -8,6 +8,8 @@ import { fileURLToPath } from 'node:url';
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const defaultFrontendRoot = 'C:\\src\\devtools-frontend';
 const configuredFrontendRoot = process.env.CHROME_DEVTOOLS_FRONTEND_ROOT;
+const startupMarker = '--omniscience-internal-start';
+const tauriArgs = process.argv.slice(2).filter((argument) => argument !== startupMarker);
 const frontendRoot = configuredFrontendRoot
   || (process.platform === 'win32'
     && existsSync(path.join(defaultFrontendRoot, 'package.json'))
@@ -54,7 +56,7 @@ if (rebuildFrontend) {
 process.env.OMNISCIENCE_DEVTOOLS_FRONTEND_PREPARED = '1';
 const tauri = spawn(
   process.execPath,
-  [path.join(projectRoot, 'node', 'tauri.mjs'), 'dev', ...process.argv.slice(2)],
+  [path.join(projectRoot, 'node', 'tauri.mjs'), 'dev', ...tauriArgs],
   { cwd: projectRoot, env: process.env, stdio: 'inherit' },
 );
 const exitCode = await new Promise((resolve, reject) => {

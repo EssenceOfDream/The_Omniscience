@@ -1,6 +1,6 @@
 import React, { useRef, useEffect } from 'react';
 import { Box, IconButton, Typography, Paper } from '@mui/material';
-import { Close } from '@mui/icons-material';
+import Close from '@mui/icons-material/Close';
 
 const CallPanel = ({ localStream, remoteStream, onHangup, isScreenShare = false }) => {
 	const localVideoRef = useRef(null);

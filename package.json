@@ -4,7 +4,7 @@
   "version": "13.9.1",
   "type": "module",
   "scripts": {
-    "start": "node node/start.mjs",
+    "start": "node node/start.mjs --omniscience-internal-start",
     "dev": "vite preview --host 127.0.0.1",
     "build": "node node/tauri.mjs build --no-bundle",
     "build:frontend": "npm run build:project && node node/package-runtime.mjs",
