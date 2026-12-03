@@ -166,6 +166,9 @@ pub fn run() {
                 .map_err(std::io::Error::other)?;
             app.manage(ExtensionApiToken(extension_api_token));
             app.manage(crate::extensions::ExtensionRuntime(extension_data.clone()));
+            app.manage(NodeBridge(std::sync::Arc::new(std::sync::Mutex::new(
+                runtime,
+            ))));
             app.manage(new_extension_context_menus());
             app.manage(new_extension_ports());
             let has_omni_theme = extension_data
@@ -240,9 +243,6 @@ pub fn run() {
                     })?;
                 }
             }
-            app.manage(NodeBridge(std::sync::Arc::new(std::sync::Mutex::new(
-                runtime,
-            ))));
             app.manage(ProgramWindowIcons(std::sync::Mutex::new(
                 std::collections::HashMap::new(),
             )));
