@@ -6,7 +6,47 @@
   if (document.__omniExtensionsInitialized) return;
   document.__omniExtensionsInitialized = true;
 
-  const invoke = window.__TAURI__?.core?.invoke;
+  let tauriBridgeReadyPromise;
+  const tauriBridgeIsReady = () => typeof window.__TAURI_INTERNALS__?.invoke === 'function'
+    && typeof window.__TAURI_INTERNALS__?.transformCallback === 'function';
+  function waitForTauriBridge() {
+    if (target !== 'devtools' || !window.__TAURI__?.core?.invoke || tauriBridgeIsReady()) {
+      return Promise.resolve();
+    }
+    if (!tauriBridgeReadyPromise) {
+      tauriBridgeReadyPromise = new Promise((resolve, reject) => {
+        const deadline = Date.now() + 5000;
+        const check = () => {
+          if (tauriBridgeIsReady()) {
+            resolve();
+          } else if (Date.now() >= deadline) {
+            reject(new Error('Tauri IPC did not initialize in the DevTools window'));
+          } else {
+            setTimeout(check, 25);
+          }
+        };
+        check();
+      });
+    }
+    return tauriBridgeReadyPromise;
+  }
+
+  const invoke = window.__TAURI__?.core?.invoke
+    ? (...args) => {
+      if (target !== 'devtools' || tauriBridgeIsReady()) {
+        return window.__TAURI__.core.invoke(...args);
+      }
+      return waitForTauriBridge().then(() => window.__TAURI__.core.invoke(...args));
+    }
+    : null;
+
+  function normalizeTabId(tabId) {
+    const numericTabId = Number(tabId);
+    if (!Number.isSafeInteger(numericTabId) || numericTabId < 0) {
+      throw new Error(`Invalid extension tab id: ${tabId}`);
+    }
+    return numericTabId;
+  }
 
   function matches(pattern, href) {
     let url;
@@ -310,9 +350,15 @@
         return promise;
       },
       update(tabId, properties, callback) {
+        let numericTabId;
+        try {
+          numericTabId = normalizeTabId(tabId);
+        } catch (error) {
+          return Promise.reject(error);
+        }
         const promise = invoke('extension_tabs_update', {
           extensionId: id,
-          tabId,
+          tabId: numericTabId,
           active: properties.active,
           apiToken,
         });
@@ -327,13 +373,19 @@
           callback = options;
           options = {};
         }
+        let numericTabId;
+        try {
+          numericTabId = normalizeTabId(tabId);
+        } catch (error) {
+          return Promise.reject(error);
+        }
         const messageId = createMessageId();
         const responsePromise = new Promise((resolve) => {
           pendingMessages.set(messageId, { resolve });
         });
         const promise = invoke('extension_tabs_send_message', {
           extensionId: id,
-          tabId,
+          tabId: numericTabId,
           message,
           messageId,
           frameId: options.frameId,
@@ -348,19 +400,62 @@
         }
         return promise;
       },
+      query(queryInfo = {}, callback) {
+        const promise = invoke('extension_tabs_query', {
+          extensionId: id,
+          queryInfo,
+          apiToken,
+        });
+        if (typeof callback === 'function') {
+          promise.then(callback).catch((error) =>
+            console.error('[extensions] tabs.query failed:', error));
+        }
+        return promise;
+      },
+      onCreated: eventFor(new Set()),
+      onActivated: eventFor(new Set()),
       onUpdated: eventFor(new Set()),
     };
     const scripting = {
+      ExecutionWorld: Object.freeze({ ISOLATED: 'ISOLATED', MAIN: 'MAIN' }),
       executeScript(details) {
-        if (!details.target || !Number.isInteger(details.target.tabId)
-          || typeof details.func !== 'function') {
-          return Promise.reject(new Error('scripting.executeScript requires target.tabId and func'));
+        let tabId;
+        try {
+          tabId = normalizeTabId(details.target?.tabId);
+        } catch (error) {
+          return Promise.reject(error);
+        }
+        const hasFunction = typeof details.func === 'function';
+        const hasFiles = Array.isArray(details.files) && details.files.length > 0
+          && details.files.every((file) => typeof file === 'string' && file);
+        if (!Number.isSafeInteger(tabId) || tabId < 0 || hasFunction === hasFiles) {
+          return Promise.reject(new Error(
+            'scripting.executeScript requires target.tabId and exactly one of func or files',
+          ));
         }
         return invoke('extension_scripting_execute', {
           extensionId: id,
-          tabId: details.target.tabId,
-          functionSource: details.func.toString(),
+          tabId,
+          functionSource: hasFunction ? details.func.toString() : null,
+          files: hasFiles ? details.files : null,
           args: details.args || [],
+          apiToken,
+        });
+      },
+      registerContentScripts(scripts) {
+        if (!Array.isArray(scripts)) {
+          return Promise.reject(new Error('scripting.registerContentScripts requires an array'));
+        }
+        return invoke('extension_scripting_register_content_scripts', {
+          extensionId: id,
+          scripts,
+          apiToken,
+        });
+      },
+      unregisterContentScripts(options = {}) {
+        return invoke('extension_scripting_unregister_content_scripts', {
+          extensionId: id,
+          ids: options.ids || null,
           apiToken,
         });
       },
@@ -441,10 +536,16 @@
         return;
       }
       if (!window.__TAURI__?.event?.listen) return;
-      window.__TAURI__.event.listen(name, ({ payload }) => {
+      const listen = () => window.__TAURI__.event.listen(name, ({ payload }) => {
         if (payload?.extensionId === id) listener(payload);
-      }).catch((error) =>
-        console.error(`[extensions] ${name} subscription failed:`, error));
+      });
+      if (target !== 'devtools' || tauriBridgeIsReady()) {
+        void listen().catch((error) =>
+          console.error(`[extensions] ${name} subscription failed:`, error));
+      } else {
+        void waitForTauriBridge().then(listen).catch((error) =>
+          console.error(`[extensions] ${name} subscription failed:`, error));
+      }
     }
 
     function dispatchMessage(message, sender, messageId, responseTo) {
@@ -498,6 +599,9 @@
     });
     subscribe('extension-tabs-updated', ({ tabId, changeInfo, tab }) => {
       if (target === 'background') tabs.onUpdated.dispatch(tabId, changeInfo, tab);
+    });
+    subscribe('extension-tabs-activated', ({ tabId, windowId }) => {
+      if (target === 'background') tabs.onActivated.dispatch({ tabId, windowId });
     });
     subscribe('extension-context-menu-clicked', ({ info, tab }) => {
       if (target === 'background') contextMenus.onClicked.dispatch(info, tab);
@@ -708,6 +812,39 @@
       } else {
         window.addEventListener('load', run, { once: true });
       }
+    }
+
+    if (target === 'webapps') {
+      const injectDynamicScripts = (entries) => {
+        for (const entry of entries || []) {
+          if (!Array.isArray(entry.matches)
+            || !entry.matches.some((pattern) => matches(pattern, location.href))) continue;
+          for (const [sourceIndex, source] of (entry.js || []).entries()) {
+            try {
+              const execute = new Function('chrome', 'window', 'document', source);
+              execute.call(window, api, window, window.document);
+            } catch (error) {
+              console.error(
+                '[extensions] registered content script failed:',
+                extension.id,
+                entry.id,
+                sourceIndex,
+                error,
+              );
+            }
+          }
+        }
+      };
+      injectDynamicScripts(window.__OMNI_EXTENSION_DYNAMIC_SCRIPTS__?.[extension.id]);
+      window.__TAURI__?.event?.listen?.('extension-dynamic-content-scripts-updated', ({ payload }) => {
+        if (payload?.extensionId === extension.id) {
+          injectDynamicScripts(payload.scripts);
+        }
+      }).catch((error) => console.error(
+        '[extensions] dynamic content script subscription failed:',
+        extension.id,
+        error,
+      ));
     }
   }
 })();

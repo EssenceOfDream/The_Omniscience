@@ -119,6 +119,15 @@ export default async function(
     : null;
   if (popup) await readResource(popup);
 
+  let devtoolsPage = null;
+  if (manifest.devtools_page != null) {
+    if (typeof manifest.devtools_page !== 'string' || !manifest.devtools_page) {
+      throw new Error(`Extension ${extensionId} devtools_page must be a resource path`);
+    }
+    await readResource(manifest.devtools_page);
+    devtoolsPage = manifest.devtools_page;
+  }
+
   let icon = null;
   const icons = manifest.icons && typeof manifest.icons === 'object' ? manifest.icons : {};
   const iconPath = Object.entries(icons)
@@ -163,6 +172,7 @@ export default async function(
     description: typeof manifest.description === 'string' ? manifest.description : '',
     icon,
     popup,
+    devtoolsPage,
     hasAction,
     background,
     permissions: Array.isArray(manifest.permissions)

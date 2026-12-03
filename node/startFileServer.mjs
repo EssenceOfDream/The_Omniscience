@@ -4,6 +4,78 @@ import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import contentTypes from './contentTypes.mjs';
 
+const devtoolsExtensionBootstrap = `(() => {
+  const extensionOrigin = location.origin;
+  async function loadDeferredScripts() {
+    if (document.readyState === 'loading') {
+      await new Promise((resolve) => {
+        document.addEventListener('DOMContentLoaded', resolve, { once: true });
+      });
+    }
+
+    for (const placeholder of document.querySelectorAll('script[data-omniscience-deferred]')) {
+      const binary = atob(placeholder.dataset.omniscienceDeferred);
+      const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
+      const template = document.createElement('template');
+      template.innerHTML = new TextDecoder().decode(bytes);
+      const original = template.content.querySelector('script');
+      if (!original) {
+        console.error('[extensions] invalid deferred DevTools extension script');
+        continue;
+      }
+
+      const script = document.createElement('script');
+      for (const attribute of original.attributes) {
+        script.setAttribute(attribute.name, attribute.value);
+      }
+      script.async = original.async;
+      script.textContent = original.textContent;
+      if (original.src) {
+        await new Promise((resolve, reject) => {
+          script.addEventListener('load', resolve, { once: true });
+          script.addEventListener('error', () => reject(
+            new Error(\`Could not load DevTools extension script: \${script.src}\`),
+          ), { once: true });
+          placeholder.replaceWith(script);
+        });
+      } else {
+        placeholder.replaceWith(script);
+      }
+    }
+  }
+
+  window.addEventListener('message', async (event) => {
+    const message = event.data;
+    if (event.source !== parent
+      || message?.type !== '__omniscience_devtools_extension_api__'
+      || message.origin !== extensionOrigin
+      || typeof message.script !== 'string') return;
+    if (!Number.isSafeInteger(message.injectedScriptId)) {
+      console.error('[extensions] invalid DevTools extension API script id');
+      return;
+    }
+    try {
+      const installAPI = (0, eval)(message.script);
+      if (typeof installAPI !== 'function') {
+        throw new TypeError('DevTools extension API did not return an installer');
+      }
+      installAPI(message.injectedScriptId);
+    } catch (error) {
+      console.error('[extensions] DevTools extension API initialization failed:', error);
+      return;
+    }
+    try {
+      await loadDeferredScripts();
+    } catch (error) {
+      console.error('[extensions] DevTools extension startup failed:', error);
+    }
+  });
+  parent.postMessage({
+    type: '__omniscience_devtools_extension_ready__',
+    origin: extensionOrigin,
+  }, '*');
+})();`;
+
 function patternMatches(pattern, url) {
   if (pattern === '<all_urls>') {
     return ['http:', 'https:'].includes(url.protocol);
@@ -60,11 +132,28 @@ export default async function (distRoot) {
       return;
     }
 
-    let pathname;
+    let requestUrl;
     try {
-      pathname = decodeURIComponent(new URL(request.url, 'http://127.0.0.1').pathname);
+      requestUrl = new URL(request.url, 'http://127.0.0.1');
     } catch {
       response.writeHead(400).end('Invalid URL');
+      return;
+    }
+    let pathname;
+    try {
+      pathname = decodeURIComponent(requestUrl.pathname);
+    } catch {
+      response.writeHead(400).end('Invalid URL');
+      return;
+    }
+
+    if (pathname === '/__omniscience/devtools-extension-bootstrap.js') {
+      response.writeHead(200, {
+        'Content-Type': 'text/javascript; charset=utf-8',
+        'Content-Length': Buffer.byteLength(devtoolsExtensionBootstrap),
+        'X-Content-Type-Options': 'nosniff',
+      });
+      response.end(devtoolsExtensionBootstrap);
       return;
     }
 
@@ -89,7 +178,10 @@ export default async function (distRoot) {
         response.writeHead(403).end('Extension resource is not web accessible');
         return;
       }
-      if (!(await isWebAccessibleResource(distRoot, pathname, pageUrl))) {
+      const devtoolsFrameNavigation = request.headers['sec-fetch-dest'] === 'iframe'
+        && pageUrl.pathname.startsWith('/omniscience/devtools-frontend/');
+      if (!devtoolsFrameNavigation
+        && !(await isWebAccessibleResource(distRoot, pathname, pageUrl))) {
         response.writeHead(403).end('Extension resource is not web accessible');
         return;
       }
@@ -107,14 +199,35 @@ export default async function (distRoot) {
     try {
       const info = await stat(filePath);
       if (!info.isFile()) {
+        if (requestUrl.searchParams.get('__omniscience_devtools_extension') === '1') {
+          console.error(
+            `[extension host] DevTools page is not a file: ${request.headers.host}${requestUrl.pathname}`,
+          );
+        }
         response.writeHead(404).end('Not found');
         return;
       }
 
-      const contentType = contentTypes.get(path.extname(filePath).toLowerCase())
-        || 'application/octet-stream';
+      const isDevtoolsExtensionPage = requestUrl.searchParams.get('__omniscience_devtools_extension') === '1'
+        && path.extname(filePath).toLowerCase() === '.html';
+      let contents;
+      if (isDevtoolsExtensionPage) {
+        contents = await readFile(filePath, 'utf8');
+        contents = contents.replace(/<script\b[\s\S]*?<\/script\s*>/gi, (script) => {
+          const encodedScript = Buffer.from(script, 'utf8').toString('base64');
+          return `<script type="application/x-omniscience-deferred" data-omniscience-deferred="${encodedScript}"></script>`;
+        });
+        const bootstrapTag = '<script src="/__omniscience/devtools-extension-bootstrap.js"></script>';
+        const headIndex = contents.toLowerCase().indexOf('</head>');
+        contents = headIndex < 0
+          ? `${bootstrapTag}${contents}`
+          : `${contents.slice(0, headIndex)}${bootstrapTag}${contents.slice(headIndex)}`;
+      }
+      const bodyLength = isDevtoolsExtensionPage
+        ? Buffer.byteLength(contents)
+        : info.size;
       response.writeHead(200, {
-        'Content-Length': info.size,
+        'Content-Length': bodyLength,
         'Content-Type': contentTypes.get(path.extname(filePath).toLowerCase())
           || 'application/octet-stream',
         'X-Content-Type-Options': 'nosniff',
@@ -124,9 +237,18 @@ export default async function (distRoot) {
         response.end();
         return;
       }
-      createReadStream(filePath).pipe(response);
+      if (isDevtoolsExtensionPage) {
+        response.end(contents);
+      } else {
+        createReadStream(filePath).pipe(response);
+      }
     } catch (error) {
       if (error.code === 'ENOENT' || error.code === 'ENOTDIR') {
+        if (requestUrl.searchParams.get('__omniscience_devtools_extension') === '1') {
+          console.error(
+            `[extension host] DevTools page not found: ${request.headers.host}${requestUrl.pathname}`,
+          );
+        }
         response.writeHead(404).end('Not found');
         return;
       }

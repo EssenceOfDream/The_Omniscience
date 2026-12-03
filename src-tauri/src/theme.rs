@@ -118,6 +118,12 @@ pub(crate) fn window_chrome_initialization_script(
         "window.dispatchEvent(new CustomEvent('__omni_settings_updated__',{detail:settings}));})();",
     );
     if let Some(extension_script) = EXTENSION_INIT_SCRIPT.get() {
+        let dynamic_scripts = crate::extensions::dynamic_extension_content_scripts()?;
+        let dynamic_scripts = serde_json::to_string(&dynamic_scripts)
+            .map_err(|error| format!("Could not encode dynamic extension scripts: {error}"))?;
+        script.push_str(&format!(
+            "window.__OMNI_EXTENSION_DYNAMIC_SCRIPTS__={dynamic_scripts};"
+        ));
         let target = serde_json::to_string(target)
             .map_err(|error| format!("Could not encode extension target: {error}"))?;
         script.push_str(&extension_script.replacen("__OMNI_TARGET__", &target, 1));

@@ -3,7 +3,7 @@ use std::{
     sync::{Mutex, OnceLock},
 };
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use tauri::{Emitter, WebviewWindow};
 
 mod compatibility;
@@ -13,9 +13,10 @@ pub(crate) use compatibility::{
     extension_has_host_permission, extension_has_permission, extension_runtime_connect,
     extension_runtime_disconnect, extension_runtime_port_message,
     extension_runtime_respond_message, extension_runtime_send_message, extension_scripting_execute,
-    extension_scripting_insert_css, extension_tabs_create, extension_tabs_send_message,
-    extension_tabs_update, extension_url_matches_pattern, new_extension_context_menus,
-    new_extension_ports,
+    extension_scripting_insert_css, extension_scripting_register_content_scripts,
+    extension_scripting_unregister_content_scripts, extension_tabs_create, extension_tabs_query,
+    extension_tabs_send_message, extension_tabs_update, extension_url_matches_pattern,
+    new_extension_context_menus, new_extension_ports,
 };
 pub(crate) use storage::{
     extension_storage_get, extension_storage_set, read_extension_storage_for_app,
@@ -27,7 +28,33 @@ pub(crate) struct ExtensionContextMenus(pub(crate) Mutex<HashMap<String, Vec<Val
 pub(crate) struct ExtensionPorts(pub(crate) Mutex<HashMap<String, String>>);
 
 pub(crate) static EXTENSION_INIT_SCRIPT: OnceLock<String> = OnceLock::new();
+static DYNAMIC_CONTENT_SCRIPTS: OnceLock<Mutex<HashMap<String, Value>>> = OnceLock::new();
 const EXTENSION_RUNTIME_TEMPLATE: &str = include_str!("extension-runtime.js");
+
+pub(crate) fn dynamic_extension_content_scripts() -> Result<Value, String> {
+    let scripts = DYNAMIC_CONTENT_SCRIPTS
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .map_err(|_| "Dynamic extension scripts are unavailable".to_string())?;
+    Ok(Value::Object(
+        scripts
+            .iter()
+            .map(|(id, entries)| (id.clone(), entries.clone()))
+            .collect(),
+    ))
+}
+
+pub(crate) fn set_dynamic_extension_content_scripts(
+    extension_id: &str,
+    scripts: Value,
+) -> Result<(), String> {
+    DYNAMIC_CONTENT_SCRIPTS
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .map_err(|_| "Dynamic extension scripts are unavailable".to_string())?
+        .insert(extension_id.to_string(), scripts);
+    Ok(())
+}
 
 pub(crate) fn extension_background_window_label(extension_id: &str) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
@@ -147,6 +174,72 @@ pub(crate) fn extension_popup_launch_data(
         "width": if componentextension { 900 } else { 360 },
         "height": if componentextension { 700 } else { 600 },
     }))
+}
+
+pub(crate) fn devtools_extension_descriptors(runtime: &Value) -> Result<Value, String> {
+    let extensions = runtime
+        .as_array()
+        .ok_or_else(|| "Chromium extension configuration must be an array".to_string())?;
+    let mut descriptors = Vec::new();
+    for extension in extensions {
+        let Some(page) = extension.get("devtoolsPage").and_then(Value::as_str) else {
+            continue;
+        };
+        let id = extension
+            .get("id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "DevTools extension has no id".to_string())?;
+        let name = extension
+            .get("name")
+            .and_then(Value::as_str)
+            .ok_or_else(|| format!("DevTools extension {id} has no name"))?;
+        let resource_base = extension
+            .get("resourceBaseUrl")
+            .and_then(Value::as_str)
+            .ok_or_else(|| format!("DevTools extension {id} has no resource server URL"))?;
+        let category = extension
+            .get("resourceCategory")
+            .and_then(Value::as_str)
+            .unwrap_or("extensions");
+        let directory_name = extension
+            .get("directoryName")
+            .and_then(Value::as_str)
+            .unwrap_or(id);
+        let mut start_page = tauri::Url::parse(resource_base).map_err(|error| {
+            format!("DevTools extension {id} has an invalid resource URL: {error}")
+        })?;
+        let mut path_segments = start_page
+            .path_segments_mut()
+            .map_err(|_| format!("Could not prepare DevTools page URL for extension {id}"))?;
+        path_segments
+            .pop_if_empty()
+            .extend([category, directory_name])
+            .extend(page.split('/'));
+        drop(path_segments);
+        start_page
+            .query_pairs_mut()
+            .append_pair("__omniscience_devtools_extension", "1");
+        let hosts_policy = extension
+            .get("hostPermissions")
+            .and_then(Value::as_array)
+            .filter(|permissions| !permissions.is_empty())
+            .map(|permissions| {
+                json!({
+                    "runtimeAllowedHosts": permissions.iter()
+                        .filter_map(Value::as_str)
+                        .collect::<Vec<_>>(),
+                    "runtimeBlockedHosts": [],
+                })
+            });
+        descriptors.push(json!({
+            "startPage": start_page.as_str(),
+            "name": name,
+            "exposeExperimentalAPIs": false,
+            "allowFileAccess": false,
+            "hostsPolicy": hosts_policy,
+        }));
+    }
+    Ok(Value::Array(descriptors))
 }
 
 pub(crate) fn extension_target_for_webview(label: &str) -> &'static str {
@@ -331,12 +424,35 @@ fn is_shell_storage_window(label: &str) -> bool {
         || label.starts_with("decoration-")
 }
 
+fn devtools_extension_can_access_storage(runtime: &ExtensionRuntime, extension_id: &str) -> bool {
+    runtime.0.as_array().is_some_and(|extensions| {
+        extensions.iter().any(|extension| {
+            extension.get("id").and_then(Value::as_str) == Some(extension_id)
+                && (extension
+                    .get("devtoolsPage")
+                    .and_then(Value::as_str)
+                    .is_some_and(|page| !page.is_empty())
+                    || extension
+                        .get("targets")
+                        .and_then(|targets| targets.get("devtools"))
+                        .and_then(Value::as_bool)
+                        == Some(true))
+        })
+    })
+}
+
 pub(super) fn validate_extension_storage_window(
     window: &WebviewWindow,
+    runtime: &ExtensionRuntime,
     extension_id: &str,
 ) -> Result<(), String> {
     let label = window.label();
     if is_shell_storage_window(label) {
+        return Ok(());
+    }
+    if label.starts_with("program-devtools-")
+        && devtools_extension_can_access_storage(runtime, extension_id)
+    {
         return Ok(());
     }
 
@@ -349,7 +465,7 @@ pub(super) fn validate_extension_storage_window(
             let url = window
                 .url()
                 .map_err(|error| format!("Could not read extension background URL: {error}"))?;
-            if url.host_str() == Some("127.0.0.1")
+            if is_local_extension_resource_host(url.host_str())
                 && url.path().ends_with("/extension-background.html")
                 && url
                     .query_pairs()
@@ -372,8 +488,16 @@ pub(super) fn validate_extension_storage_window(
                 crate::programs::encode_uri_component(extension_id)
             )
         };
-        if url.host_str() != Some("127.0.0.1") || !url.path().starts_with(&expected_prefix) {
+        if !is_local_extension_resource_host(url.host_str())
+            || !url.path().starts_with(&expected_prefix)
+        {
             return Err("Extension popup cannot access another extension's storage".to_string());
+        }
+
+        fn is_local_extension_resource_host(host: Option<&str>) -> bool {
+            host.is_some_and(|host| {
+                host == "127.0.0.1" || host == "localhost" || host.ends_with(".localhost")
+            })
         }
         return Ok(());
     }
@@ -382,15 +506,18 @@ pub(super) fn validate_extension_storage_window(
         return Ok(());
     }
 
-    Err("Extension storage is unavailable to this window".to_string())
+    Err(format!(
+        "Extension storage is unavailable to this window (label: {label})"
+    ))
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
         ExtensionRuntime, build_extension_initialization_script, extension_background_window_label,
-        extension_injects_into_url, extension_popup_launch_data, extension_target_for_webview,
-        is_shell_storage_window, is_webapp_storage_window, list_extensions,
+        devtools_extension_can_access_storage, extension_injects_into_url,
+        extension_popup_launch_data, extension_target_for_webview, is_shell_storage_window,
+        is_webapp_storage_window, list_extensions,
         webview_supports_extension_context_menus,
     };
     use tauri::Url;
@@ -449,6 +576,51 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn devtools_extensions_become_hosted_extension_descriptors() {
+        let descriptors = super::devtools_extension_descriptors(&serde_json::json!([{
+            "id": "react-devtools",
+            "name": "React Developer Tools",
+            "devtoolsPage": "main.html",
+            "resourceCategory": "extensions",
+            "directoryName": "react-devtools",
+            "resourceBaseUrl": "http://ext-0123456789abcdefabcd.localhost:12345",
+            "hostPermissions": ["<all_urls>"],
+        }]))
+        .unwrap();
+        assert_eq!(
+            descriptors[0]["startPage"],
+            "http://ext-0123456789abcdefabcd.localhost:12345/extensions/react-devtools/main.html?__omniscience_devtools_extension=1"
+        );
+        assert_eq!(descriptors[0]["name"], "React Developer Tools");
+        assert_eq!(
+            descriptors[0]["hostsPolicy"]["runtimeAllowedHosts"][0],
+            "<all_urls>"
+        );
+    }
+
+    #[test]
+    fn devtools_storage_is_scoped_to_extensions_enabled_in_devtools() {
+        let runtime = ExtensionRuntime(serde_json::json!([
+            {
+                "id": "omni-theme",
+                "targets": { "devtools": true },
+            },
+            {
+                "id": "react-devtools",
+                "devtoolsPage": "main.html",
+                "targets": { "devtools": false },
+            },
+            {
+                "id": "web-only",
+                "targets": { "devtools": false },
+            },
+        ]));
+        assert!(devtools_extension_can_access_storage(&runtime, "omni-theme"));
+        assert!(devtools_extension_can_access_storage(&runtime, "react-devtools"));
+        assert!(!devtools_extension_can_access_storage(&runtime, "web-only"));
     }
 
     #[test]

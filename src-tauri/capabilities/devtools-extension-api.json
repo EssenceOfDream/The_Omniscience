@@ -1,0 +1,18 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "devtools-extension-api",
+  "description": "Allows hosted DevTools extensions to use their scoped storage and event bridge.",
+  "remote": {
+    "urls": [
+      "http://127.0.0.1:*",
+      "http://tauri.localhost",
+      "http://*.localhost:*"
+    ]
+  },
+  "windows": ["program-devtools-*"],
+  "permissions": [
+    "extension-storage",
+    "core:event:allow-listen",
+    "core:webview:allow-internal-toggle-devtools"
+  ]
+}

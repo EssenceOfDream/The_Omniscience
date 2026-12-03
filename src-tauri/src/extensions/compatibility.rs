@@ -1,6 +1,7 @@
 use std::{
     collections::HashMap,
     sync::atomic::{AtomicU64, Ordering},
+    sync::Arc,
 };
 
 use serde_json::{Value, json};
@@ -365,13 +366,75 @@ pub(crate) async fn extension_tabs_send_message(
 }
 
 #[tauri::command]
-pub(crate) async fn extension_scripting_execute(
+pub(crate) async fn extension_tabs_query(
     app: AppHandle,
     token: State<'_, ExtensionApiToken>,
     runtime: State<'_, ExtensionRuntime>,
     extension_id: String,
+    query_info: Option<Value>,
+    api_token: String,
+) -> Result<Value, String> {
+    validate_api_token(&api_token, &token)?;
+    require_extension_permission(&runtime, &extension_id, "tabs")?;
+    let url_patterns = query_info
+        .as_ref()
+        .and_then(|query| query.get("url"))
+        .map(|patterns| {
+            if let Some(pattern) = patterns.as_str() {
+                vec![pattern.to_string()]
+            } else {
+                patterns
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            }
+        })
+        .unwrap_or_default();
+    let mut tabs = Vec::new();
+    for (label, window) in app.webview_windows() {
+        let Some(tab_id) = numeric_tab_id(&label) else {
+            continue;
+        };
+        let url = window
+            .url()
+            .map_err(|error| format!("Could not read tab {tab_id} URL: {error}"))?;
+        if !url_patterns.is_empty()
+            && !url_patterns
+                .iter()
+                .any(|pattern| extension_url_matches_pattern(pattern, &url))
+        {
+            continue;
+        }
+        let title = window
+            .title()
+            .map_err(|error| format!("Could not read tab {tab_id} title: {error}"))?;
+        let active = window
+            .is_focused()
+            .map_err(|error| format!("Could not read tab {tab_id} focus state: {error}"))?;
+        tabs.push(json!({
+            "id": tab_id,
+            "url": url.as_str(),
+            "title": title,
+            "status": "complete",
+            "active": active,
+        }));
+    }
+    Ok(json!(tabs))
+}
+
+#[tauri::command]
+pub(crate) async fn extension_scripting_execute(
+    app: AppHandle,
+    node: State<'_, crate::node::NodeBridge>,
+    token: State<'_, ExtensionApiToken>,
+    runtime: State<'_, ExtensionRuntime>,
+    extension_id: String,
     tab_id: u64,
-    function_source: String,
+    function_source: Option<String>,
+    files: Option<Vec<String>>,
     args: Option<Vec<Value>>,
     api_token: String,
 ) -> Result<Value, String> {
@@ -384,15 +447,222 @@ pub(crate) async fn extension_scripting_execute(
         .url()
         .map_err(|error| format!("Could not read extension tab URL: {error}"))?;
     require_host_permission(&runtime, &extension_id, &url)?;
-    let args = serde_json::to_string(&args.unwrap_or_default())
-        .map_err(|error| format!("Could not encode script arguments: {error}"))?;
-    let script = format!("(()=>{{const fn=({function_source});return fn(...{args});}})()");
+    let script = match (function_source, files) {
+        (Some(function_source), None) => {
+            let args = serde_json::to_string(&args.unwrap_or_default())
+                .map_err(|error| format!("Could not encode script arguments: {error}"))?;
+            format!("(()=>{{const fn=({function_source});return fn(...{args});}})()")
+        }
+        (None, Some(files)) if !files.is_empty() => {
+            let extension = runtime
+                .0
+                .as_array()
+                .and_then(|extensions| {
+                    extensions.iter().find(|extension| {
+                        extension.get("id").and_then(Value::as_str) == Some(&extension_id)
+                    })
+                })
+                .ok_or_else(|| format!("Extension {extension_id} is unavailable"))?;
+            let directory_name = extension
+                .get("directoryName")
+                .and_then(Value::as_str)
+                .ok_or_else(|| format!("Extension {extension_id} has no resource directory"))?;
+            let category = extension
+                .get("resourceCategory")
+                .and_then(Value::as_str)
+                .unwrap_or("extensions");
+            let mut sources = Vec::with_capacity(files.len());
+            for file in files {
+                let resource_path = file.trim_start_matches('/');
+                let source = crate::node::call_node(
+                    Arc::clone(&node.0),
+                    "get-extension-resource".to_string(),
+                    json!({
+                        "directoryName": directory_name,
+                        "category": category,
+                        "path": resource_path,
+                    }),
+                )
+                .await?
+                .as_str()
+                .ok_or_else(|| format!("Extension resource {file} is not valid text"))?
+                .to_string();
+                sources.push(source);
+            }
+            let sources = serde_json::to_string(&sources)
+                .map_err(|error| format!("Could not encode extension script files: {error}"))?;
+            format!("(()=>{{for(const source of {sources}){{(0,eval)(source);}}}})()")
+        }
+        _ => {
+            return Err(
+                "scripting.executeScript requires exactly one of func or non-empty files"
+                    .to_string(),
+            );
+        }
+    };
     window
         .eval(&format!(
             "window.__omni_extension_script_result__={script};"
         ))
         .map_err(|error| format!("Could not execute extension script: {error}"))?;
     Ok(json!([]))
+}
+
+#[tauri::command]
+pub(crate) async fn extension_scripting_register_content_scripts(
+    app: AppHandle,
+    node: State<'_, crate::node::NodeBridge>,
+    token: State<'_, ExtensionApiToken>,
+    runtime: State<'_, ExtensionRuntime>,
+    extension_id: String,
+    scripts: Vec<Value>,
+    api_token: String,
+) -> Result<(), String> {
+    validate_api_token(&api_token, &token)?;
+    require_extension_permission(&runtime, &extension_id, "scripting")?;
+    let extension = runtime
+        .0
+        .as_array()
+        .and_then(|extensions| {
+            extensions.iter().find(|extension| {
+                extension.get("id").and_then(Value::as_str) == Some(&extension_id)
+            })
+        })
+        .ok_or_else(|| format!("Extension {extension_id} is unavailable"))?;
+    let directory_name = extension
+        .get("directoryName")
+        .and_then(Value::as_str)
+        .ok_or_else(|| format!("Extension {extension_id} has no resource directory"))?;
+    let category = extension
+        .get("resourceCategory")
+        .and_then(Value::as_str)
+        .unwrap_or("extensions");
+    let host_permissions = extension
+        .get("hostPermissions")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut registered_scripts = Vec::with_capacity(scripts.len());
+    for script in scripts {
+        let id = script
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|id| !id.is_empty())
+            .ok_or_else(|| "Registered content script requires an id".to_string())?;
+        let matches = script
+            .get("matches")
+            .and_then(Value::as_array)
+            .filter(|matches| {
+                !matches.is_empty()
+                    && matches.iter().all(|pattern| {
+                        pattern.as_str().is_some_and(|pattern| {
+                            host_permissions.iter().any(|permission| {
+                                permission.as_str() == Some("<all_urls>")
+                                    || permission.as_str() == Some(pattern)
+                            })
+                        })
+                    })
+            })
+            .ok_or_else(|| {
+                format!("Registered content script {id} has invalid or unauthorized matches")
+            })?;
+        let run_at = script
+            .get("runAt")
+            .and_then(Value::as_str)
+            .unwrap_or("document_idle");
+        if !matches!(run_at, "document_start" | "document_end" | "document_idle") {
+            return Err(format!(
+                "Registered content script {id} has an invalid runAt"
+            ));
+        }
+        let world = script
+            .get("world")
+            .and_then(Value::as_str)
+            .unwrap_or("ISOLATED");
+        if world != "ISOLATED" && world != "MAIN" {
+            return Err(format!(
+                "Registered content script {id} has an invalid world"
+            ));
+        }
+        let files = script
+            .get("js")
+            .and_then(Value::as_array)
+            .filter(|files| !files.is_empty())
+            .ok_or_else(|| format!("Registered content script {id} requires js files"))?;
+        let mut sources = Vec::with_capacity(files.len());
+        for file in files {
+            let file = file
+                .as_str()
+                .ok_or_else(|| format!("Registered content script {id} has an invalid file"))?;
+            let source = crate::node::call_node(
+                Arc::clone(&node.0),
+                "get-extension-resource".to_string(),
+                json!({
+                    "directoryName": directory_name,
+                    "category": category,
+                    "path": file.trim_start_matches('/'),
+                }),
+            )
+            .await?
+            .as_str()
+            .ok_or_else(|| format!("Registered content script file {file} is not valid text"))?
+            .to_string();
+            sources.push(source);
+        }
+        registered_scripts.push(json!({
+            "id": id,
+            "matches": matches,
+            "runAt": run_at,
+            "world": world,
+            "js": sources,
+        }));
+    }
+
+    let scripts = Value::Array(registered_scripts);
+    crate::extensions::set_dynamic_extension_content_scripts(&extension_id, scripts.clone())?;
+    app.emit(
+        "extension-dynamic-content-scripts-updated",
+        json!({ "extensionId": extension_id, "scripts": scripts }),
+    )
+    .map_err(|error| format!("Could not notify app windows about content scripts: {error}"))
+}
+
+#[tauri::command]
+pub(crate) async fn extension_scripting_unregister_content_scripts(
+    app: AppHandle,
+    token: State<'_, ExtensionApiToken>,
+    runtime: State<'_, ExtensionRuntime>,
+    extension_id: String,
+    ids: Option<Vec<String>>,
+    api_token: String,
+) -> Result<(), String> {
+    validate_api_token(&api_token, &token)?;
+    require_extension_permission(&runtime, &extension_id, "scripting")?;
+    let current = crate::extensions::dynamic_extension_content_scripts()?;
+    let existing = current
+        .get(&extension_id)
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let retained = match ids {
+        Some(ids) => existing
+            .into_iter()
+            .filter(|script| {
+                !script
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .is_some_and(|id| ids.iter().any(|requested| requested == id))
+            })
+            .collect(),
+        None => Vec::new(),
+    };
+    let scripts = Value::Array(retained);
+    crate::extensions::set_dynamic_extension_content_scripts(&extension_id, scripts.clone())?;
+    app.emit(
+        "extension-dynamic-content-scripts-updated",
+        json!({ "extensionId": extension_id, "scripts": scripts }),
+    )
+    .map_err(|error| format!("Could not notify app windows about content scripts: {error}"))
 }
 
 #[tauri::command]

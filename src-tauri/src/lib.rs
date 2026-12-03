@@ -41,10 +41,12 @@ use crate::{
         extension_context_menus_create, extension_context_menus_remove, extension_runtime_connect,
         extension_runtime_disconnect, extension_runtime_port_message,
         extension_runtime_respond_message, extension_runtime_send_message,
-        extension_scripting_execute, extension_scripting_insert_css, extension_storage_get,
-        extension_storage_set, extension_tabs_create, extension_tabs_send_message,
-        extension_tabs_update, extension_target_for_webview, new_extension_context_menus,
-        new_extension_ports, read_extension_storage_for_app,
+        extension_scripting_execute, extension_scripting_insert_css,
+        extension_scripting_register_content_scripts,
+        extension_scripting_unregister_content_scripts, extension_storage_get,
+        extension_storage_set, extension_tabs_create, extension_tabs_query,
+        extension_tabs_send_message, extension_tabs_update, extension_target_for_webview,
+        new_extension_context_menus, new_extension_ports, read_extension_storage_for_app,
     },
     node::{NodeBridge, node_request, request_node, start_node_bridge},
     state::{
@@ -336,6 +338,7 @@ pub fn run() {
                                 &background,
                                 "extension-tabs-updated",
                                 json!({
+                                    "extensionId": extension_id,
                                     "tabId": tab_id,
                                     "changeInfo": { "status": "complete" },
                                     "tab": { "id": tab_id, "url": tab_url },
@@ -343,6 +346,19 @@ pub fn run() {
                             ) {
                                 eprintln!(
                                     "[extensions] could not notify {extension_id} about tab load: {error}"
+                                );
+                            }
+                            if let Err(error) = webview.app_handle().emit_to(
+                                &background,
+                                "extension-tabs-activated",
+                                json!({
+                                    "extensionId": extension_id,
+                                    "tabId": tab_id,
+                                    "windowId": 1,
+                                }),
+                            ) {
+                                eprintln!(
+                                    "[extensions] could not notify {extension_id} about tab activation: {error}"
                                 );
                             }
                         }
@@ -384,8 +400,11 @@ pub fn run() {
             extension_runtime_disconnect,
             extension_tabs_create,
             extension_tabs_update,
+            extension_tabs_query,
             extension_tabs_send_message,
             extension_scripting_execute,
+            extension_scripting_register_content_scripts,
+            extension_scripting_unregister_content_scripts,
             extension_scripting_insert_css,
             extension_context_menus_create,
             extension_context_menus_remove,

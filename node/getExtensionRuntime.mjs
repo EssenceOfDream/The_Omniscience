@@ -1,6 +1,14 @@
+import { createHash } from 'node:crypto';
 import { readdir } from 'node:fs/promises';
 import path from 'node:path';
 import loadExtension from './loadExtension.mjs';
+
+function extensionResourceBaseUrl(baseUrl, extensionId) {
+  const url = new URL(baseUrl);
+  const hostId = createHash('sha256').update(extensionId).digest('hex').slice(0, 20);
+  url.hostname = `ext-${hostId}.localhost`;
+  return url.origin;
+}
 
 export default async function(projectRoot, resourceBaseUrl) {
   const extensions = [];
@@ -28,7 +36,7 @@ export default async function(projectRoot, resourceBaseUrl) {
         }
         ids.add(extension.id);
         if (resourceBaseUrl) {
-          extension.resourceBaseUrl = resourceBaseUrl.replace(/\/+$/, '');
+          extension.resourceBaseUrl = extensionResourceBaseUrl(resourceBaseUrl, extension.id);
         }
         extensions.push(extension);
       } catch (error) {

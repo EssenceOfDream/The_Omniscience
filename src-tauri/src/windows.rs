@@ -261,6 +261,51 @@ pub(crate) fn build_managed_program_window<'a>(
         }
     };
 
+    if let Some(tab_id) = label
+        .strip_prefix("program-")
+        .and_then(|value| value.parse::<u64>().ok())
+    {
+        let app = app.clone();
+        window.on_window_event(move |event| {
+            if !matches!(event, WindowEvent::Focused(true)) {
+                return;
+            }
+            let Some(runtime) = app.try_state::<crate::extensions::ExtensionRuntime>() else {
+                return;
+            };
+            let Some(extensions) = runtime.0.as_array() else {
+                eprintln!("[extensions] cannot dispatch tab activation: runtime is not an array");
+                return;
+            };
+            for extension in extensions {
+                let Some(extension_id) = extension.get("id").and_then(Value::as_str) else {
+                    continue;
+                };
+                if extension
+                    .get("background")
+                    .map(Value::is_null)
+                    .unwrap_or(true)
+                {
+                    continue;
+                }
+                let background = crate::extensions::extension_background_window_label(extension_id);
+                if let Err(error) = app.emit_to(
+                    &background,
+                    "extension-tabs-activated",
+                    json!({
+                        "extensionId": extension_id,
+                        "tabId": tab_id,
+                        "windowId": 1,
+                    }),
+                ) {
+                    eprintln!(
+                        "[extensions] could not notify {extension_id} about tab activation: {error}"
+                    );
+                }
+            }
+        });
+    }
+
     #[cfg(target_os = "windows")]
     if !label.starts_with("program-devtools-") {
         if let Err(error) = extension_context_menu::attach(app, &window) {
@@ -1343,6 +1388,10 @@ pub(crate) async fn open_program_devtools_for_window(
         json!({ "port": cdp_port.0, "targetUrl": target_url }),
     )
     .await?;
+    let target_id = target_info
+        .get("id")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "WebView2 returned no DevTools target id".to_string())?;
     let websocket_path = target_info
         .get("websocketPath")
         .and_then(Value::as_str)
@@ -1371,7 +1420,25 @@ pub(crate) async fn open_program_devtools_for_window(
     frontend_url
         .query_pairs_mut()
         .append_pair("ws", websocket_path);
-    let initialization_script = window_chrome_initialization_script(&theme_settings, "devtools")?;
+    let mut initialization_script =
+        window_chrome_initialization_script(&theme_settings, "devtools")?;
+    let extensions = &app.state::<crate::extensions::ExtensionRuntime>().0;
+    let descriptors = crate::extensions::devtools_extension_descriptors(extensions)?;
+    let inspected_tab_id = label
+        .strip_prefix("program-")
+        .and_then(|value| value.parse::<u64>().ok())
+        .map(|value| value.to_string());
+    let target_id = serde_json::to_string(target_id)
+        .map_err(|error| format!("Could not encode DevTools target id: {error}"))?;
+    let inspected_tab_id = serde_json::to_string(&inspected_tab_id)
+        .map_err(|error| format!("Could not encode inspected tab id: {error}"))?;
+    let descriptors = serde_json::to_string(&descriptors)
+        .map_err(|error| format!("Could not encode DevTools extensions: {error}"))?;
+    initialization_script.push_str(&format!(
+        "window.__OMNI_DEVTOOLS_CDP_TARGET_ID__={target_id};\
+         window.__OMNI_DEVTOOLS_INSPECTED_TAB_ID__={inspected_tab_id};\
+         window.__OMNI_DEVTOOLS_EXTENSION_DESCRIPTORS__={descriptors};"
+    ));
     let builder = crate::webview_window_builder(
         &app,
         devtools_label.clone(),

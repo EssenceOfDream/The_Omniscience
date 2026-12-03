@@ -4,6 +4,8 @@ import path from 'node:path';
 import process from 'node:process';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import patchChromeDevtoolsCsp from './patchChromeDevtoolsCsp.mjs';
+import patchChromeDevtoolsHost from './patchChromeDevtoolsHost.mjs';
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const forceRebuild = process.argv.includes('--rebuild');
@@ -95,22 +97,47 @@ const patchedFiles = [
   path.join('entrypoints', 'main', 'MainImpl.js'),
   path.join('entrypoints', 'main', 'main.js'),
 ];
-const sourceFiles = ['inspector.html', 'devtools_app.html', ...layoutFiles, ...patchedFiles];
+const hostPaths = [
+  path.join('core', 'host', 'InspectorFrontendHostStub.js'),
+  path.join('core', 'host', 'host.js'),
+];
+const sourceFiles = [
+  'inspector.html',
+  'devtools_app.html',
+  ...layoutFiles,
+  ...patchedFiles,
+  ...hostPaths,
+];
 const destinationsToRefresh = [];
 
 for (const destination of destinations) {
   let isCurrent = false;
   if (!forceRebuild) {
     try {
-      const [advancedApp, emulation, sourceAdvancedApp, sourceEmulation, mainImpl, main] = await Promise.all([
+      const [
+        advancedApp,
+        emulation,
+        sourceAdvancedApp,
+        sourceEmulation,
+        mainImpl,
+        main,
+        hostStub,
+        hostBundle,
+        devtoolsAppHtml,
+      ] = await Promise.all([
         ...layoutFiles.map((relativePath) => readFile(path.join(destination, relativePath), 'utf8')),
         ...layoutFiles.map((relativePath) => readFile(path.join(generatedFrontend, relativePath), 'utf8')),
         ...patchedFiles.map((relativePath) => readFile(path.join(destination, relativePath), 'utf8')),
+        ...hostPaths.map((relativePath) => readFile(path.join(destination, relativePath), 'utf8')),
+        readFile(path.join(destination, 'devtools_app.html'), 'utf8'),
       ]);
       isCurrent = advancedApp === sourceAdvancedApp
         && emulation === sourceEmulation
         && mainImpl.includes('const canDock = false;')
-        && main.includes('const canDock = false;');
+        && main.includes('const canDock = false;')
+        && hostStub.includes('__OMNI_DEVTOOLS_EXTENSION_BRIDGE_VERSION__ = 5')
+        && hostBundle.includes('__OMNI_DEVTOOLS_EXTENSION_BRIDGE_VERSION__ = 5')
+        && devtoolsAppHtml.includes("http://ipc.localhost devtools:");
       if (isCurrent) {
         for (const relativePath of sourceFiles) {
           const source = await stat(path.join(generatedFrontend, relativePath));
@@ -154,6 +181,16 @@ for (const destination of destinationsToRefresh) {
     contents = contents.slice(0, first) + 'const canDock = false;' + contents.slice(first + needle.length);
     await writeFile(file, contents);
   }
+
+  for (const relativePath of hostPaths) {
+    const hostFile = path.join(destination, relativePath);
+    const hostContents = await readFile(hostFile, 'utf8');
+    await writeFile(hostFile, patchChromeDevtoolsHost(hostContents));
+  }
+
+  const devtoolsAppFile = path.join(destination, 'devtools_app.html');
+  const devtoolsAppHtml = await readFile(devtoolsAppFile, 'utf8');
+  await writeFile(devtoolsAppFile, patchChromeDevtoolsCsp(devtoolsAppHtml));
 }
 
 if (destinationsToRefresh.length > 0) {

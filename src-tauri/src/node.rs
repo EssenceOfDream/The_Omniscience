@@ -334,6 +334,9 @@ pub(crate) async fn node_request(
             "WebView2 DevTools target lookup is reserved for the application host".to_string(),
         );
     }
+    if method == "get-extension-resource" {
+        return Err("Extension resource reads are reserved for the extension host".to_string());
+    }
     #[cfg(target_os = "windows")]
     if method == "manage-native-window" || method == "manage-hidden-window" {
         return windows_window_management::manage_window(

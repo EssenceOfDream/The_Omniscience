@@ -111,14 +111,23 @@ WebView2 debugging endpoint uses a random port bound to loopback and accepts
 browser connections only from the app's local origins. Since CDP grants full
 control over inspected pages, other local processes may still access its
 loopback endpoint; do not run untrusted software alongside the app.
-This first stage covers the Chrome DevTools frontend and CDP connection;
-`devtools_page` and `chrome.devtools.*` extension APIs for the official React
-DevTools extension are a separate follow-up.
+The standalone DevTools host loads Manifest V3 extensions that declare
+`devtools_page`. Their pages use the official DevTools ExtensionServer, so
+`chrome.devtools.panels.create()` adds real tabs to the DevTools window. Each
+extension has a deterministic `.localhost` resource origin, keeping panel
+iframes isolated from each other while sharing the local extension file server.
+The frontend build patches both the active bundled host module and the standalone
+host stub so extension registration runs in the app's hosted DevTools window.
 
 ## Chromium extensions
 
 Manifest V3 extensions placed in `extensions/<extension-id>` are discovered
-at startup; restart the app after adding or changing one. The app injects
+at startup; restart the app after adding or changing one. Extensions declaring
+`devtools_page` are registered with the standalone DevTools frontend. The
+official React Developer Tools 8.0.0 package is included at
+`extensions/react-devtools` as downloaded from the Chrome Web Store; its CRX
+contents are unmodified. Its MIT license and attribution are in
+`extensions/React-DevTools-LICENSE.txt`. The app injects
 matching `content_scripts` through its document-created preload and schedules
 them according to `run_at`. The app also supports its own top-level
 `omniscience` manifest object: `preloads` has `matches`, `css`, and `js` (no
@@ -127,13 +136,12 @@ areas. Target defaults are `webapps: true`, `componentapps: true`,
 `extensions: false`, `shell: false`, and `devtools: false`. `omni-theme`
 enables all targets and uses `omniscience.preloads`.
 
-The app runs Manifest V3 background module scripts in a hidden, persistent
-WebView host. It provides the compatibility APIs used by the migrated
-UnderRave componentextensions: `chrome.runtime` messaging and ports, `chrome.storage`
-local/sync, `chrome.tabs` create/update/sendMessage/onUpdated,
-`chrome.scripting` executeScript/insertCSS, `chrome.contextMenus`, and
-`chrome.action.onClicked`. Action popups open as extension pages; actions
-without a popup dispatch `onClicked`. Extension resources are served from the
+The app runs Manifest V3 background scripts in a hidden, persistent WebView
+host. It provides `chrome.runtime` messaging and ports, `chrome.storage`
+local/sync, `chrome.tabs` create/update/query/sendMessage and tab events,
+`chrome.scripting` executeScript (function and file forms), insertCSS, and
+dynamic content-script registration, plus `chrome.contextMenus` and
+`chrome.action.onClicked`. Extension resources are served from the
 local app server, with cross-origin access limited by
 `web_accessible_resources`. Backend calls use a per-run token rather than
 exposing privileged extension methods on host pages.

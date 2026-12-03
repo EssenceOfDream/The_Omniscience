@@ -11,6 +11,8 @@ import { handleRequest, startFileServer } from './bridge.mjs';
 import getExtensionRuntime from './getExtensionRuntime.mjs';
 import getDevtoolsTarget, { resolveDevtoolsTarget } from './devtoolsTarget.mjs';
 import loadExtension from './loadExtension.mjs';
+import patchChromeDevtoolsCsp from './patchChromeDevtoolsCsp.mjs';
+import patchChromeDevtoolsHost from './patchChromeDevtoolsHost.mjs';
 import { resolveSettingValues } from '../src/componentextensions/shared/settingValues.js';
 import { zipAndSplit } from '../componentapps/omni-archiver/zip.js';
 import buildComponentApps from '../main/vite_build.js';
@@ -34,6 +36,41 @@ test('resolves only a unique loopback WebView2 DevTools target', () => {
     ...target,
     webSocketDebuggerUrl: 'ws://192.0.2.1:9222/devtools/page/target-id',
   }], target.url, 9222), /unsafe/);
+});
+
+test('patches hosted DevTools to register extension frames and injected APIs', async () => {
+  const hostSources = await Promise.all([
+    readFile(
+    new URL('../public/omniscience/devtools-frontend/core/host/InspectorFrontendHostStub.js', import.meta.url),
+    'utf8',
+    ),
+    readFile(
+      new URL('../public/omniscience/devtools-frontend/core/host/host.js', import.meta.url),
+      'utf8',
+    ),
+  ]);
+  for (const hostSource of hostSources) {
+    const patched = patchChromeDevtoolsHost(hostSource);
+    assert.match(patched, /__OMNI_DEVTOOLS_EXTENSION_DESCRIPTORS__/);
+    assert.match(patched, /__OMNI_DEVTOOLS_CDP_TARGET_ID__/);
+    assert.match(patched, /__omniscience_devtools_extension_api__/);
+    assert.match(patched, /registering descriptors:/);
+    assert.match(patched, /descriptor result:/);
+    assert.match(patched, /descriptor\.startPage/);
+    assert.match(patched, /__OMNI_DEVTOOLS_EXTENSION_BRIDGE_VERSION__ = 5/);
+    assert.match(patched, /injectedScriptId: \+\+nextInjectedScriptId/);
+    assert.match(patched, /inspected tab id set:/);
+    assert.match(patched, /DevToolsAPI\.setInspectedTabId is unavailable/);
+    assert.equal(patchChromeDevtoolsHost(patched), patched);
+  }
+});
+
+test('allows Tauri IPC in the standalone DevTools content security policy', () => {
+  const html = `<meta http-equiv="Content-Security-Policy" content="connect-src data: https://chromeuxreport.googleapis.com 'self' devtools: ws://127.0.0.1:*;">`;
+  const patched = patchChromeDevtoolsCsp(html);
+  assert.match(patched, /connect-src[^"]*'self' http:\/\/ipc\.localhost devtools:/);
+  assert.equal(patchChromeDevtoolsCsp(patched), patched);
+  assert.throws(() => patchChromeDevtoolsCsp('<html></html>'), /content security policy/);
 });
 
 test('reads the selected target from the local WebView2 debugging endpoint', async () => {
@@ -136,6 +173,80 @@ test('executes preload and content scripts from their generated entry functions'
   assert.equal(window.__contentScriptRan, true);
 });
 
+test('waits for the DevTools Tauri IPC bridge before using extension APIs', async () => {
+  const runtimeTemplate = await readFile(
+    new URL('../src-tauri/src/extension-runtime.js', import.meta.url),
+    'utf8',
+  );
+  const extensions = [{
+    id: 'devtools-runtime-test',
+    resourceBaseUrl: 'http://ext-runtime-test.localhost:12345',
+    targets: { devtools: true },
+    permissions: [],
+    hostPermissions: ['<all_urls>'],
+    preloads: [{ matches: ['<all_urls>'], css: [] }],
+    contentScripts: [],
+  }];
+  const executorLiteral = '[{ preloads: [[function(chrome) { chrome.storage.local.get(null); }]], contentScripts: [] }]';
+  const script = runtimeTemplate
+    .replace('__OMNI_EXTENSION_CONFIG__', JSON.stringify(extensions))
+    .replace('__OMNI_EXTENSION_EXECUTORS__', executorLiteral)
+    .replace('__OMNI_EXTENSION_API_TOKEN__', '"test-token"')
+    .replace('__OMNI_TARGET__', '"devtools"');
+  let bridgeReady = false;
+  const subscriptions = [];
+  const invocations = [];
+  const window = {
+    __TAURI__: {
+      core: {
+        invoke(command) {
+          assert.equal(bridgeReady, true);
+          invocations.push(command);
+          return Promise.resolve({});
+        },
+      },
+      event: {
+        listen(name) {
+          assert.equal(bridgeReady, true);
+          subscriptions.push(name);
+          return Promise.resolve(() => {});
+        },
+      },
+    },
+    addEventListener() {},
+  };
+  const document = {
+    readyState: 'complete',
+    createElement: () => ({ dataset: {} }),
+    documentElement: {},
+    querySelector: () => null,
+    addEventListener() {},
+  };
+
+  vm.runInNewContext(script, {
+    window,
+    document,
+    location: {
+      href: 'http://127.0.0.1:1420/omniscience/devtools-frontend/devtools_app.html',
+      pathname: '/omniscience/devtools-frontend/devtools_app.html',
+    },
+    URL,
+    console,
+    setTimeout,
+  });
+  setTimeout(() => {
+    bridgeReady = true;
+    window.__TAURI_INTERNALS__ = {
+      invoke() {},
+      transformCallback() {},
+    };
+  }, 30);
+  await new Promise((resolve) => setTimeout(resolve, 100));
+
+  assert.ok(subscriptions.length > 0);
+  assert.ok(invocations.includes('extension_storage_get'));
+});
+
 test('preserves the WebView2 chrome.webview IPC bridge when installing extension APIs', async () => {
   const runtimeTemplate = await readFile(
     new URL('../src-tauri/src/extension-runtime.js', import.meta.url),
@@ -194,6 +305,81 @@ test('preserves the WebView2 chrome.webview IPC bridge when installing extension
     location: { href: 'https://example.com/', pathname: '/' },
     URL,
     console,
+  });
+
+  test('runs dynamically registered extension scripts in matching app windows', async () => {
+    const runtimeTemplate = await readFile(
+      new URL('../src-tauri/src/extension-runtime.js', import.meta.url),
+      'utf8',
+    );
+    const extension = {
+      id: 'react-devtools',
+      resourceBaseUrl: 'http://ext-12345678901234567890.localhost:12345',
+      targets: { webapps: true },
+      permissions: ['scripting'],
+      hostPermissions: ['<all_urls>'],
+      preloads: [],
+      contentScripts: [],
+    };
+    const script = runtimeTemplate
+      .replace('__OMNI_EXTENSION_CONFIG__', JSON.stringify([extension]))
+      .replace('__OMNI_EXTENSION_EXECUTORS__', '[{}]')
+      .replace('__OMNI_EXTENSION_API_TOKEN__', '"test-token"')
+      .replace('__OMNI_TARGET__', '"webapps"');
+    let updateListener;
+    const document = {
+      readyState: 'complete',
+      createElement: () => ({ dataset: {} }),
+      documentElement: {},
+      querySelector: () => null,
+      addEventListener() {},
+    };
+    const window = {
+      __TAURI__: {
+        core: { invoke: () => Promise.resolve() },
+        event: {
+          listen(name, listener) {
+            if (name === 'extension-dynamic-content-scripts-updated') {
+              updateListener = listener;
+            }
+            return Promise.resolve(() => {});
+          },
+        },
+      },
+      __OMNI_EXTENSION_DYNAMIC_SCRIPTS__: {
+        'react-devtools': [{
+          id: 'react-hook',
+          matches: ['<all_urls>'],
+          js: ['window.__registeredScripts = (window.__registeredScripts || 0) + 1;'],
+        }],
+      },
+      document,
+      addEventListener() {},
+    };
+    vm.runInNewContext(script, {
+      window,
+      document,
+      location: {
+        href: 'http://example.test/app',
+        origin: 'http://example.test',
+        pathname: '/app',
+      },
+      URL,
+      console,
+      setTimeout,
+    });
+    assert.equal(window.__registeredScripts, 1);
+    updateListener({
+      payload: {
+        extensionId: 'react-devtools',
+        scripts: [{
+          id: 'react-hook',
+          matches: ['<all_urls>'],
+          js: ['window.__registeredScripts += 1;'],
+        }],
+      },
+    });
+    assert.equal(window.__registeredScripts, 2);
   });
 
   assert.equal(window.chrome, nativeChrome);
@@ -346,6 +532,7 @@ test('discovers componentextensions separately and exposes their privileged brid
       .replace('__OMNI_EXTENSION_API_TOKEN__', '"test-token"')
       .replace('__OMNI_TARGET__', '"componentextensions"');
     const calls = [];
+      const extensionPageUrl = `${extension.resourceBaseUrl}/componentextensions/sample/index.html`;
     const window = {
       __TAURI__: {
         core: {
@@ -370,8 +557,8 @@ test('discovers componentextensions separately and exposes their privileged brid
       window,
       document,
       location: {
-        href: 'http://127.0.0.1:12345/componentextensions/sample/index.html',
-        origin: 'http://127.0.0.1:12345',
+        href: extensionPageUrl,
+        origin: extension.resourceBaseUrl,
         pathname: '/componentextensions/sample/index.html',
       },
       URL,
@@ -380,7 +567,7 @@ test('discovers componentextensions separately and exposes their privileged brid
 
     assert.equal(
       window.chrome.runtime.getURL('icons/icon.png'),
-      'http://127.0.0.1:12345/componentextensions/sample/icons/icon.png',
+      `${extension.resourceBaseUrl}/componentextensions/sample/icons/icon.png`,
     );
     assert.equal(typeof window.chrome.omniscience.node.request, 'function');
     assert.equal(typeof window.chrome.omniscience.rust.invoke, 'function');
@@ -643,6 +830,8 @@ test('starts MV3 module backgrounds with the scoped Chrome API surface', async (
   assert.equal(window.chrome.runtime.id, 'legacy');
   assert.equal(typeof window.chrome.tabs.create, 'function');
   assert.equal(typeof window.chrome.scripting.executeScript, 'function');
+  assert.equal(window.chrome.scripting.ExecutionWorld.MAIN, 'MAIN');
+  assert.equal(typeof window.chrome.tabs.onActivated.addListener, 'function');
   assert.equal(typeof window.chrome.contextMenus.create, 'function');
   await window.chrome.tabs.create({ url: './popups/media_mixer/viewer.html', active: true });
   assert.equal(calls[0].command, 'extension_tabs_create');
@@ -651,6 +840,40 @@ test('starts MV3 module backgrounds with the scoped Chrome API surface', async (
     'http://127.0.0.1:12345/extensions/legacy/popups/media_mixer/viewer.html',
   );
   assert.equal(calls[0].args.apiToken, 'test-token');
+  await window.chrome.tabs.query({});
+  await window.chrome.scripting.executeScript({
+    target: { tabId: '23' },
+    files: ['/build/backendManager.js'],
+    world: window.chrome.scripting.ExecutionWorld.MAIN,
+  });
+  assert.deepEqual(JSON.parse(JSON.stringify(calls[1])), {
+    command: 'extension_tabs_query',
+    args: {
+      extensionId: 'legacy',
+      queryInfo: {},
+      apiToken: 'test-token',
+    },
+  });
+  assert.deepEqual(JSON.parse(JSON.stringify(calls[2])), {
+    command: 'extension_scripting_execute',
+    args: {
+      extensionId: 'legacy',
+      tabId: 23,
+      functionSource: null,
+      files: ['/build/backendManager.js'],
+      args: [],
+      apiToken: 'test-token',
+    },
+  });
+  await window.chrome.scripting.registerContentScripts([{
+    id: 'react-hook',
+    matches: ['<all_urls>'],
+    js: ['build/installHook.js'],
+    world: 'MAIN',
+  }]);
+  await window.chrome.scripting.unregisterContentScripts();
+  assert.equal(calls[3].command, 'extension_scripting_register_content_scripts');
+  assert.equal(calls[4].command, 'extension_scripting_unregister_content_scripts');
 });
 
 test('omni-theme safely skips foreign DOM elements without inline style support', async () => {
@@ -755,6 +978,7 @@ test('discovers Manifest V3 extensions and resolves local popup assets', async (
       name: 'Theme test',
       version: '1.0',
       action: { default_popup: 'popup.html' },
+      devtools_page: 'devtools.html',
       content_scripts: [{
         matches: ['https://*.example.com/*'],
         js: ['content.js'],
@@ -770,6 +994,7 @@ test('discovers Manifest V3 extensions and resolves local popup assets', async (
       },
     }));
     await writeFile(path.join(extensionDir, 'popup.html'), '<html>popup</html>');
+    await writeFile(path.join(extensionDir, 'devtools.html'), '<html>devtools</html>');
     await writeFile(path.join(extensionDir, 'content.js'), 'window.__extension_test__ = true;');
     await writeFile(path.join(extensionDir, 'content.css'), 'body { color: red; }');
     await writeFile(path.join(extensionDir, 'preload.js'), 'window.__preload_test__ = true;');
@@ -795,6 +1020,7 @@ test('discovers Manifest V3 extensions and resolves local popup assets', async (
       devtools: false,
     });
     assert.equal(runtime[0].popup, 'popup.html');
+    assert.equal(runtime[0].devtoolsPage, 'devtools.html');
 
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -854,9 +1080,128 @@ test('loads a legacy MV3 worker, permissions, and multiple content scripts uncha
     assert.ok(extension.permissions.includes('tabs'));
     assert.ok(extension.permissions.includes('scripting'));
     assert.deepEqual(extension.hostPermissions, ['<all_urls>']);
-    assert.equal(extension.resourceBaseUrl, 'http://127.0.0.1:12345');
+    assert.match(extension.resourceBaseUrl, /^http:\/\/ext-[a-f0-9]{20}\.localhost:12345$/);
   } finally {
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('loads the unmodified official React DevTools extension for standalone DevTools panels', async () => {
+  const extensions = await getExtensionRuntime(
+    process.cwd(),
+    'http://127.0.0.1:12345',
+  );
+  const reactDevtools = extensions.find((extension) => extension.id === 'react-devtools');
+  assert.ok(reactDevtools);
+  assert.equal(reactDevtools.version, '8.0.0');
+  assert.equal(reactDevtools.devtoolsPage, 'main.html');
+  assert.deepEqual(reactDevtools.background, {
+    serviceWorker: 'build/background.js',
+    type: 'classic',
+  });
+  assert.equal(reactDevtools.contentScripts[0].js.length, 1);
+  assert.match(reactDevtools.resourceBaseUrl, /^http:\/\/ext-[a-f0-9]{20}\.localhost:12345$/);
+});
+
+test('starts the official React DevTools worker through the compatibility APIs', async () => {
+  const extensions = await getExtensionRuntime(process.cwd(), 'http://127.0.0.1:12345');
+  const extension = extensions.find((entry) => entry.id === 'react-devtools');
+  assert.ok(extension);
+  const runtimeTemplate = await readFile(
+    new URL('../src-tauri/src/extension-runtime.js', import.meta.url),
+    'utf8',
+  );
+  const runtimeScript = runtimeTemplate
+    .replace('__OMNI_EXTENSION_CONFIG__', JSON.stringify([extension]))
+    .replace('__OMNI_EXTENSION_EXECUTORS__', '[{}]')
+    .replace('__OMNI_EXTENSION_API_TOKEN__', '"test-token"')
+    .replace('__OMNI_TARGET__', '"background"');
+  const calls = [];
+  const backgroundScripts = [];
+  const window = {
+    __TAURI__: {
+      core: {
+        invoke(command, args) {
+          calls.push({ command, args });
+          if (command === 'extension_tabs_query') return Promise.resolve([]);
+          if (command === 'extension_storage_get') return Promise.resolve({});
+          return Promise.resolve();
+        },
+      },
+      event: { listen: () => Promise.resolve(() => {}) },
+    },
+    addEventListener() {},
+  };
+  const document = {
+    readyState: 'complete',
+    head: {
+      appendChild(script) {
+        backgroundScripts.push(script);
+      },
+    },
+    documentElement: {},
+    createElement: () => ({ dataset: {} }),
+    querySelector: () => null,
+    addEventListener() {},
+  };
+  const context = {
+    window,
+    document,
+    location: {
+      href: `${extension.resourceBaseUrl}/extension-background.html?extension=${extension.id}`,
+      origin: extension.resourceBaseUrl,
+      pathname: '/extension-background.html',
+    },
+    URL,
+    console,
+    setTimeout,
+  };
+  vm.runInNewContext(runtimeScript, context);
+  assert.equal(backgroundScripts.length, 1);
+  backgroundScripts[0].onload();
+  context.chrome = window.chrome;
+  const backgroundSource = await readFile(
+    path.join(process.cwd(), 'extensions', 'react-devtools', extension.background.serviceWorker),
+    'utf8',
+  );
+  vm.runInNewContext(backgroundSource, context);
+  await new Promise((resolve) => setImmediate(resolve));
+
+  const registration = calls.find(({ command }) =>
+    command === 'extension_scripting_register_content_scripts');
+  assert.ok(registration);
+  assert.equal(registration.args.scripts.length, 5);
+  assert.equal(
+    registration.args.scripts.find((script) => script.id === '@react-devtools/hook').world,
+    'MAIN',
+  );
+  assert.ok(calls.some(({ command }) => command === 'extension_scripting_unregister_content_scripts'));
+});
+
+test('reads extension resources through the internal extension-host route only', async () => {
+  const projectRoot = await mkdtemp(path.join(os.tmpdir(), 'omni-extension-resource-'));
+  const extensionDirectory = path.join(projectRoot, 'extensions', 'fixture');
+  try {
+    await mkdir(extensionDirectory, { recursive: true });
+    await writeFile(path.join(extensionDirectory, 'injected.js'), 'window.__injected = true;');
+    assert.equal(await handleRequest({
+      method: 'get-extension-resource',
+      payload: {
+        directoryName: 'fixture',
+        category: 'extensions',
+        path: 'injected.js',
+      },
+    }, { projectRoot }), 'window.__injected = true;');
+    await assert.rejects(handleRequest({
+      method: 'get-extension-resource',
+      payload: {
+        directoryName: 'fixture',
+        category: 'extensions',
+        path: '../private.js',
+      },
+    }, { projectRoot }), /Invalid extension resource path/);
+  } finally {
+    await rm(projectRoot, { recursive: true, force: true });
   }
 });
 
@@ -1195,6 +1540,101 @@ test('serves built app files locally without exposing files outside dist', async
 
       const outsideResponse = await fetch(`${baseUrl}/%2e%2e%2fprivate.txt`);
       assert.notEqual(outsideResponse.status, 200);
+
+      await mkdir(path.join(dist, 'extensions', 'sample'), { recursive: true });
+      await writeFile(
+        path.join(dist, 'extensions', 'sample', 'devtools.html'),
+        '<html><head><script src="./build/main.js"></script></head><body></body></html>',
+      );
+      const devtoolsPage = await fetch(
+        `${baseUrl}/extensions/sample/devtools.html?__omniscience_devtools_extension=1`,
+        {
+          headers: {
+            Origin: 'http://127.0.0.1:1420',
+            Referer: 'http://127.0.0.1:1420/omniscience/devtools-frontend/devtools_app.html',
+            'Sec-Fetch-Dest': 'iframe',
+          },
+        },
+      );
+      assert.equal(devtoolsPage.status, 200);
+      const devtoolsHtml = await devtoolsPage.text();
+      assert.match(devtoolsHtml, /devtools-extension-bootstrap\.js/);
+      assert.match(devtoolsHtml, /type="application\/x-omniscience-deferred"/);
+      assert.doesNotMatch(devtoolsHtml, /src="\.\/build\/main\.js"/);
+
+      const bootstrapResponse = await fetch(
+        `${baseUrl}/__omniscience/devtools-extension-bootstrap.js`,
+      );
+      const bootstrap = await bootstrapResponse.text();
+      const listeners = new Map();
+      const loadedScripts = [];
+      const placeholder = {
+        dataset: {
+          omniscienceDeferred: Buffer.from('<script src="./build/main.js"></script>').toString('base64'),
+        },
+        replaceWith(script) {
+          loadedScripts.push(script);
+          queueMicrotask(() => script.listeners.load());
+        },
+      };
+      const document = {
+        readyState: 'complete',
+        querySelectorAll: () => [placeholder],
+        createElement(tagName) {
+          if (tagName === 'template') {
+            return {
+              set innerHTML(_html) {
+                this.content = {
+                  querySelector: () => ({
+                    attributes: [{ name: 'src', value: './build/main.js' }],
+                    async: false,
+                    src: './build/main.js',
+                    textContent: '',
+                  }),
+                };
+              },
+            };
+          }
+          return {
+            listeners: {},
+            setAttribute(name, value) {
+              if (name === 'src') this.src = value;
+            },
+            addEventListener(name, listener) {
+              this.listeners[name] = listener;
+            },
+          };
+        },
+      };
+      const parent = { postMessage() {} };
+      const window = {
+        addEventListener(name, listener) {
+          listeners.set(name, listener);
+        },
+      };
+      vm.runInNewContext(bootstrap, {
+        atob,
+        document,
+        location: { origin: 'http://ext-sample.localhost:12345' },
+        parent,
+        TextDecoder,
+        Uint8Array,
+        window,
+      });
+      assert.equal(loadedScripts.length, 0);
+      await listeners.get('message')({
+        source: parent,
+        origin: 'http://ext-sample.localhost:12345',
+        data: {
+          type: '__omniscience_devtools_extension_api__',
+          origin: 'http://ext-sample.localhost:12345',
+          script: '(function(injectedScriptId) { window.__extensionApiReady = injectedScriptId; })',
+          injectedScriptId: 37,
+        },
+      });
+      assert.equal(window.__extensionApiReady, 37);
+      assert.equal(loadedScripts.length, 1);
+      assert.equal(loadedScripts[0].src, './build/main.js');
     } finally {
       await new Promise((resolve, reject) => {
         server.close((error) => error ? reject(error) : resolve());

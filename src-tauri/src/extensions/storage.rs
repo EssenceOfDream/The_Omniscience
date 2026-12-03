@@ -272,13 +272,14 @@ pub(crate) async fn extension_storage_get(
     app: AppHandle,
     window: WebviewWindow,
     token: State<'_, ExtensionApiToken>,
+    runtime: State<'_, ExtensionRuntime>,
     extension_id: String,
     keys: Option<Value>,
     area: Option<String>,
     api_token: String,
 ) -> Result<Value, String> {
     validate_api_token(&api_token, &token)?;
-    validate_extension_storage_window(&window, &extension_id)?;
+    validate_extension_storage_window(&window, &runtime, &extension_id)?;
     let extension_root = crate::node::runtime_root(&app)?;
     let storage_root = storage_directory()?;
     let area = area.unwrap_or_else(|| "local".to_string());
@@ -295,6 +296,7 @@ pub(crate) async fn extension_storage_set(
     app: AppHandle,
     window: WebviewWindow,
     token: State<'_, ExtensionApiToken>,
+    runtime: State<'_, ExtensionRuntime>,
     theme_state: State<'_, ThemeSettingsState>,
     extension_id: String,
     items: Value,
@@ -304,7 +306,7 @@ pub(crate) async fn extension_storage_set(
     api_token: String,
 ) -> Result<(), String> {
     validate_api_token(&api_token, &token)?;
-    validate_extension_storage_window(&window, &extension_id)?;
+    validate_extension_storage_window(&window, &runtime, &extension_id)?;
     let extension_root = crate::node::runtime_root(&app)?;
     let storage_root = storage_directory()?;
     let id = extension_id.clone();

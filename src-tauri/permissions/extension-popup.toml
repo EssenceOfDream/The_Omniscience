@@ -10,9 +10,12 @@ commands.allow = [
   "extension_runtime_disconnect",
   "extension_runtime_respond_message",
   "extension_tabs_create",
+  "extension_tabs_query",
   "extension_tabs_update",
   "extension_tabs_send_message",
   "extension_scripting_execute",
+  "extension_scripting_register_content_scripts",
+  "extension_scripting_unregister_content_scripts",
   "extension_scripting_insert_css",
   "extension_context_menus_create",
   "extension_context_menus_remove"
