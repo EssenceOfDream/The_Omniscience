@@ -1446,7 +1446,7 @@ pub(crate) async fn open_program_devtools_for_window(
     )
     .title(&title)
     .decorations(false)
-    .transparent(false)
+    .transparent(true)
     .initialization_script(initialization_script);
     #[cfg(target_os = "windows")]
     let builder = if let Some(placement) = placement {

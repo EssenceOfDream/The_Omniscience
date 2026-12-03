@@ -914,6 +914,57 @@ test('omni-theme safely skips foreign DOM elements without inline style support'
   });
 });
 
+test('omni-theme makes the DevTools base surface transparent and restores it when disabled', async () => {
+  const contentScript = await readFile(
+    new URL('../extensions/omni-theme/content.js', import.meta.url),
+    'utf8',
+  );
+  const values = new Map();
+  const priorities = new Map();
+  const root = {
+    style: {
+      setProperty(name, value, priority) {
+        values.set(name, value);
+        priorities.set(name, priority);
+      },
+      getPropertyValue: (name) => values.get(name) || '',
+      removeProperty(name) {
+        values.delete(name);
+        priorities.delete(name);
+      },
+    },
+  };
+  let settingsUpdated;
+  const document = {
+    documentElement: root,
+    readyState: 'complete',
+    querySelectorAll: () => [],
+    addEventListener() {},
+  };
+  class MutationObserver {
+    observe() {}
+    disconnect() {}
+  }
+
+  vm.runInNewContext(contentScript, {
+    window: {
+      addEventListener(name, listener) {
+        if (name === '__omni_settings_updated__') settingsUpdated = listener;
+      },
+    },
+    document,
+    location: { pathname: '/omniscience/devtools-frontend/devtools_app.html' },
+    localStorage: { getItem: () => null },
+    MutationObserver,
+    console,
+  });
+
+  assert.equal(values.get('--sys-color-cdt-base-container'), 'transparent');
+  assert.equal(priorities.get('--sys-color-cdt-base-container'), 'important');
+  settingsUpdated({ detail: { enabled: false } });
+  assert.equal(values.has('--sys-color-cdt-base-container'), false);
+});
+
 async function getAvailablePort() {
   const server = createServer();
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -1548,15 +1599,29 @@ test('serves DevTools extension resources from the extension origin root', async
     try {
       const [runtimeExtension] = await getExtensionRuntime(root, baseUrl);
       const extensionOrigin = runtimeExtension.resourceBaseUrl;
-      const headers = {
+      const devtoolsPageResponse = await fetch(
+        `${extensionOrigin}/extensions/react-devtools/main.html?__omniscience_devtools_extension=1`,
+        {
+          headers: {
+            Referer: `${baseUrl}/omniscience/devtools-frontend/devtools_app.html`,
+            'Sec-Fetch-Dest': 'iframe',
+          },
+        },
+      );
+      assert.equal(devtoolsPageResponse.status, 200);
+      assert.match(await devtoolsPageResponse.text(), /devtools-extension-bootstrap\.js/);
+
+      const panelHeaders = {
         Referer: `${extensionOrigin}/extensions/react-devtools/main.html`,
       };
 
-      const panelResponse = await fetch(`${extensionOrigin}/panel.html`, { headers });
+      const panelResponse = await fetch(`${extensionOrigin}/panel.html`, { headers: panelHeaders });
       assert.equal(panelResponse.status, 200);
       assert.match(await panelResponse.text(), /Panel page/);
 
-      const scriptResponse = await fetch(`${extensionOrigin}/build/panel.js`, { headers });
+      const scriptResponse = await fetch(`${extensionOrigin}/build/panel.js`, {
+        headers: panelHeaders,
+      });
       assert.equal(scriptResponse.status, 200);
       assert.match(await scriptResponse.text(), /panelLoaded/);
     } finally {

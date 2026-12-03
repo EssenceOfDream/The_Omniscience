@@ -1,9 +1,9 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "extension-popups",
-  "description": "Tauri APIs for local extension and componentextension popup windows",
+  "description": "Tauri APIs for local extension and componentextension windows",
   "remote": {
-    "urls": ["http://127.0.0.1:*"]
+    "urls": ["http://127.0.0.1:*", "http://*.localhost:*"]
   },
   "windows": ["program-extension-*", "program-componentextension-*"],
   "permissions": [

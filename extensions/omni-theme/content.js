@@ -20,6 +20,8 @@
   };
 
   const SETTINGS_KEY = '__omni_settings__';
+  const isDevToolsFrontend = typeof location !== 'undefined'
+    && /\/devtools-frontend\/devtools_app\.html$/.test(location.pathname || '');
 
   let settings = { ...DEFAULTS };
   let started = false;
@@ -66,6 +68,10 @@
     root.style.setProperty('--TheOmniscience-max-b', String(settings.maxB));
     root.style.setProperty('--TheOmniscience-target-alpha', String(settings.targetAlpha));
     root.style.setProperty('--TheOmniscience-text-brightness', String(settings.textBrightness));
+
+    if (isDevToolsFrontend) {
+      root.style.setProperty('--sys-color-cdt-base-container', 'transparent', 'important');
+    }
 
     const b = settings.blurShadow;
     const { r, g, b: bb } = hexToRgb(settings.shadowColor);
@@ -544,6 +550,7 @@
     });
 
     for (const property of [
+      ...(isDevToolsFrontend ? ['--sys-color-cdt-base-container'] : []),
       '--TheOmniscience-max-r',
       '--TheOmniscience-max-g',
       '--TheOmniscience-max-b',
