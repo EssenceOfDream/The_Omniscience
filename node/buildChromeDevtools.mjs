@@ -103,7 +103,10 @@ const hostPaths = [
   path.join('core', 'host', 'InspectorFrontendHostStub.js'),
   path.join('core', 'host', 'host.js'),
 ];
-const extensionApiPath = path.join('models', 'extensions', 'ExtensionAPI.js');
+const extensionApiPaths = [
+  path.join('models', 'extensions', 'ExtensionAPI.js'),
+  path.join('models', 'extensions', 'extensions.js'),
+];
 const extensionServerPath = path.join('panels', 'common', 'ExtensionServer.js');
 const sourceFiles = [
   'inspector.html',
@@ -111,7 +114,7 @@ const sourceFiles = [
   ...layoutFiles,
   ...patchedFiles,
   ...hostPaths,
-  extensionApiPath,
+  ...extensionApiPaths,
   extensionServerPath,
 ];
 const destinationsToRefresh = [];
@@ -129,7 +132,8 @@ for (const destination of destinations) {
         main,
         hostStub,
         hostBundle,
-        extensionApi,
+        extensionApiSource,
+        extensionApiBundle,
         extensionServer,
         devtoolsAppHtml,
       ] = await Promise.all([
@@ -137,7 +141,8 @@ for (const destination of destinations) {
         ...layoutFiles.map((relativePath) => readFile(path.join(generatedFrontend, relativePath), 'utf8')),
         ...patchedFiles.map((relativePath) => readFile(path.join(destination, relativePath), 'utf8')),
         ...hostPaths.map((relativePath) => readFile(path.join(destination, relativePath), 'utf8')),
-        readFile(path.join(destination, extensionApiPath), 'utf8'),
+        ...extensionApiPaths.map((relativePath) =>
+          readFile(path.join(destination, relativePath), 'utf8')),
         readFile(path.join(destination, extensionServerPath), 'utf8'),
         readFile(path.join(destination, 'devtools_app.html'), 'utf8'),
       ]);
@@ -147,7 +152,8 @@ for (const destination of destinations) {
         && main.includes('const canDock = false;')
         && hostStub.includes('__OMNI_DEVTOOLS_EXTENSION_BRIDGE_VERSION__ = 7')
         && hostBundle.includes('__OMNI_DEVTOOLS_EXTENSION_BRIDGE_VERSION__ = 7')
-        && extensionApi.includes('globalThis.__OMNI_DEVTOOLS_INSPECTED_TAB_ID__')
+        && extensionApiSource.includes('globalThis.__OMNI_DEVTOOLS_INSPECTED_TAB_ID__')
+        && extensionApiBundle.includes('globalThis.__OMNI_DEVTOOLS_INSPECTED_TAB_ID__')
         && extensionServer.includes('window.__OMNI_DEVTOOLS_INSPECTED_TAB_ID__')
         && devtoolsAppHtml.includes("http://ipc.localhost devtools:");
       if (isCurrent) {
@@ -200,9 +206,11 @@ for (const destination of destinationsToRefresh) {
     await writeFile(hostFile, patchChromeDevtoolsHost(hostContents));
   }
 
-  const extensionApiFile = path.join(destination, extensionApiPath);
-  const extensionApi = await readFile(extensionApiFile, 'utf8');
-  await writeFile(extensionApiFile, patchChromeDevtoolsExtensionApi(extensionApi));
+  for (const relativePath of extensionApiPaths) {
+    const extensionApiFile = path.join(destination, relativePath);
+    const extensionApi = await readFile(extensionApiFile, 'utf8');
+    await writeFile(extensionApiFile, patchChromeDevtoolsExtensionApi(extensionApi));
+  }
 
   const extensionServerFile = path.join(destination, extensionServerPath);
   const extensionServer = await readFile(extensionServerFile, 'utf8');

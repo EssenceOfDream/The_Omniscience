@@ -185,25 +185,29 @@ test('initializes the inspected tab ID before registering DevTools extensions', 
 });
 
 test('uses the live inspected tab ID when the DevTools extension API captured null', async () => {
-  const source = await readFile(
-    new URL(
-      '../public/omniscience/devtools-frontend/models/extensions/ExtensionAPI.js',
-      import.meta.url,
-    ),
-    'utf8',
-  );
-  const patched = patchChromeDevtoolsExtensionApi(source);
-  const getTabIdSource = patched.match(/    function getTabId\(\) \{[\s\S]*?\n    \}/)?.[0];
-  assert.ok(getTabIdSource);
-  assert.equal(patchChromeDevtoolsExtensionApi(patched), patched);
+  for (const file of ['ExtensionAPI.js', 'extensions.js']) {
+    const source = await readFile(
+      new URL(`../public/omniscience/devtools-frontend/models/extensions/${file}`, import.meta.url),
+      'utf8',
+    );
+    const patched = patchChromeDevtoolsExtensionApi(source);
+    const getTabIdStart = patched.indexOf('function getTabId() {');
+    assert.ok(getTabIdStart >= 0, `${file} should contain getTabId`);
+    const lineStart = patched.lastIndexOf('\n', getTabIdStart) + 1;
+    const indent = patched.slice(lineStart, getTabIdStart);
+    const close = patched.indexOf(`\n${indent}}`, getTabIdStart);
+    assert.ok(close >= 0, `${file} should close getTabId`);
+    const getTabIdSource = patched.slice(getTabIdStart, close + indent.length + 2);
+    assert.equal(patchChromeDevtoolsExtensionApi(patched), patched);
 
-  const getTabId = (capturedTabId, hostTabId) => vm.runInNewContext(
-    `(function(inspectedTabId) { ${getTabIdSource}; return getTabId; })(${JSON.stringify(capturedTabId)})`,
-    { __OMNI_DEVTOOLS_INSPECTED_TAB_ID__: hostTabId },
-  );
-  assert.equal(getTabId(null, '23')(), 23);
-  assert.equal(getTabId(7, '23')(), 7);
-  assert.equal(getTabId(null, 'not-a-tab')(), null);
+    const getTabId = (capturedTabId, hostTabId) => vm.runInNewContext(
+      `(function(inspectedTabId) { ${getTabIdSource}; return getTabId; })(${JSON.stringify(capturedTabId)})`,
+      { __OMNI_DEVTOOLS_INSPECTED_TAB_ID__: hostTabId },
+    );
+    assert.equal(getTabId(null, '23')(), 23);
+    assert.equal(getTabId(7, '23')(), 7);
+    assert.equal(getTabId(null, 'not-a-tab')(), null);
+  }
 });
 
 test('allows Tauri IPC in the standalone DevTools content security policy', () => {
