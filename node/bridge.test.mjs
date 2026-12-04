@@ -12,6 +12,8 @@ import getExtensionRuntime from './getExtensionRuntime.mjs';
 import getDevtoolsTarget, { resolveDevtoolsTarget } from './devtoolsTarget.mjs';
 import loadExtension from './loadExtension.mjs';
 import patchChromeDevtoolsCsp from './patchChromeDevtoolsCsp.mjs';
+import patchChromeDevtoolsExtensionApi from './patchChromeDevtoolsExtensionApi.mjs';
+import patchChromeDevtoolsExtensionServer from './patchChromeDevtoolsExtensionServer.mjs';
 import patchChromeDevtoolsHost from './patchChromeDevtoolsHost.mjs';
 import { getOmniscienceProcessTerminationOrder } from './terminateOmniscienceProcesses.mjs';
 import { resolveSettingValues } from '../src/componentextensions/shared/settingValues.js';
@@ -152,12 +154,56 @@ test('patches hosted DevTools to register extension frames and injected APIs', a
     assert.match(patched, /registering descriptors:/);
     assert.match(patched, /descriptor result:/);
     assert.match(patched, /descriptor\.startPage/);
-    assert.match(patched, /__OMNI_DEVTOOLS_EXTENSION_BRIDGE_VERSION__ = 5/);
+    assert.match(patched, /__OMNI_DEVTOOLS_EXTENSION_BRIDGE_VERSION__ = 7/);
     assert.match(patched, /injectedScriptId: \+\+nextInjectedScriptId/);
+    const inspectedTabReady = patched.indexOf(
+      'inspected tab id set before extension API delivery:',
+    );
+    const extensionApiDelivery = patched.indexOf(
+      "type: '__omniscience_devtools_extension_api__'",
+    );
+    assert.ok(inspectedTabReady >= 0 && inspectedTabReady < extensionApiDelivery);
     assert.match(patched, /inspected tab id set:/);
     assert.match(patched, /DevToolsAPI\.setInspectedTabId is unavailable/);
     assert.equal(patchChromeDevtoolsHost(patched), patched);
   }
+});
+
+test('initializes the inspected tab ID before registering DevTools extensions', async () => {
+  const source = await readFile(
+    new URL(
+      '../public/omniscience/devtools-frontend/panels/common/ExtensionServer.js',
+      import.meta.url,
+    ),
+    'utf8',
+  );
+  const patched = patchChromeDevtoolsExtensionServer(source);
+  assert.match(patched, /inspectedTabId = null;/);
+  assert.match(patched, /window\.__OMNI_DEVTOOLS_INSPECTED_TAB_ID__\s*\?\?/);
+  assert.match(patched, /if \(existingTabId !== null\)/);
+  assert.equal(patchChromeDevtoolsExtensionServer(patched), patched);
+});
+
+test('uses the live inspected tab ID when the DevTools extension API captured null', async () => {
+  const source = await readFile(
+    new URL(
+      '../public/omniscience/devtools-frontend/models/extensions/ExtensionAPI.js',
+      import.meta.url,
+    ),
+    'utf8',
+  );
+  const patched = patchChromeDevtoolsExtensionApi(source);
+  const getTabIdSource = patched.match(/    function getTabId\(\) \{[\s\S]*?\n    \}/)?.[0];
+  assert.ok(getTabIdSource);
+  assert.equal(patchChromeDevtoolsExtensionApi(patched), patched);
+
+  const getTabId = (capturedTabId, hostTabId) => vm.runInNewContext(
+    `(function(inspectedTabId) { ${getTabIdSource}; return getTabId; })(${JSON.stringify(capturedTabId)})`,
+    { __OMNI_DEVTOOLS_INSPECTED_TAB_ID__: hostTabId },
+  );
+  assert.equal(getTabId(null, '23')(), 23);
+  assert.equal(getTabId(7, '23')(), 7);
+  assert.equal(getTabId(null, 'not-a-tab')(), null);
 });
 
 test('allows Tauri IPC in the standalone DevTools content security policy', () => {
@@ -345,6 +391,194 @@ for (const target of ['devtools', 'webapps']) {
     assert.ok(invocations.includes('extension_storage_get'));
   });
 }
+
+test('waits for the global Tauri API before invoking or subscribing', async () => {
+  const runtimeTemplate = await readFile(
+    new URL('../src-tauri/src/extension-runtime.js', import.meta.url),
+    'utf8',
+  );
+  const extensions = [{
+    id: 'late-tauri-runtime-test',
+    resourceBaseUrl: 'http://ext-runtime-test.localhost:12345',
+    targets: { devtools: true },
+    permissions: [],
+    hostPermissions: ['<all_urls>'],
+    preloads: [{ matches: ['<all_urls>'], css: [] }],
+    contentScripts: [],
+  }];
+  const script = runtimeTemplate
+    .replace('__OMNI_EXTENSION_CONFIG__', JSON.stringify(extensions))
+    .replace(
+      '__OMNI_EXTENSION_EXECUTORS__',
+      '[{ preloads: [[function(chrome) { chrome.storage.local.get(null); }]], contentScripts: [] }]',
+    )
+    .replace('__OMNI_EXTENSION_API_TOKEN__', '"test-token"')
+    .replace('__OMNI_TARGET__', '"devtools"');
+  let bridgeReady = false;
+  const subscriptions = [];
+  const invocations = [];
+  const window = { addEventListener() {} };
+  const document = {
+    readyState: 'complete',
+    createElement: () => ({ dataset: {} }),
+    documentElement: {},
+    querySelector: () => null,
+    addEventListener() {},
+  };
+
+  vm.runInNewContext(script, {
+    window,
+    document,
+    location: {
+      href: 'http://127.0.0.1:1420/omniscience/devtools-frontend/devtools_app.html',
+      pathname: '/omniscience/devtools-frontend/devtools_app.html',
+    },
+    URL,
+    console,
+    setTimeout,
+  });
+
+  setTimeout(() => {
+    bridgeReady = true;
+    window.__TAURI__ = {
+      core: {
+        invoke(command) {
+          assert.equal(bridgeReady, true);
+          invocations.push(command);
+          return Promise.resolve({});
+        },
+      },
+      event: {
+        listen(name) {
+          assert.equal(bridgeReady, true);
+          subscriptions.push(name);
+          return Promise.resolve(() => {});
+        },
+      },
+    };
+    window.__TAURI_INTERNALS__ = readyTauriInternals();
+  }, 30);
+  await new Promise((resolve) => setTimeout(resolve, 100));
+
+  assert.ok(invocations.includes('extension_storage_get'));
+  assert.ok(subscriptions.includes('extension-runtime-message'));
+});
+
+test('starts background scripts without waiting for Tauri event subscriptions', async () => {
+  const runtimeTemplate = await readFile(
+    new URL('../src-tauri/src/extension-runtime.js', import.meta.url),
+    'utf8',
+  );
+  const extensionId = 'background-runtime-test';
+  const extensions = [{
+    id: extensionId,
+    resourceBaseUrl: 'http://ext-runtime-test.localhost:12345',
+    version: '1.0.0',
+    background: { serviceWorker: 'build/background.js', type: 'module' },
+  }];
+  const script = runtimeTemplate
+    .replace('__OMNI_EXTENSION_CONFIG__', JSON.stringify(extensions))
+    .replace('__OMNI_EXTENSION_EXECUTORS__', '[]')
+    .replace('__OMNI_EXTENSION_API_TOKEN__', '"test-token"')
+    .replace('__OMNI_TARGET__', '"background"');
+  const subscriptions = [];
+  const subscriptionResolvers = [];
+  const invocations = [];
+  const pendingMessage = {
+    extensionId,
+    message: {
+      source: 'devtools-page',
+      payload: { type: 'inject-backend-manager', tabId: 23 },
+    },
+    messageId: 'devtools-message',
+    responseTo: 'program-devtools-test',
+    sender: {},
+  };
+  let backgroundScript;
+  const window = {
+    __TAURI__: {
+      core: {
+        invoke(command, args) {
+          invocations.push({ command, args });
+          return Promise.resolve({});
+        },
+      },
+      event: {
+        listen(name, listener) {
+          subscriptions.push({ name, listener });
+          return new Promise((resolve) => subscriptionResolvers.push(
+            () => resolve(() => {}),
+          ));
+        },
+      },
+    },
+    __TAURI_INTERNALS__: readyTauriInternals(),
+    __omniExtensionPendingRuntimeMessages: [pendingMessage],
+    addEventListener() {},
+  };
+  const document = {
+    readyState: 'complete',
+    head: { appendChild(scriptElement) { backgroundScript = scriptElement; } },
+    documentElement: {},
+    createElement: () => ({}),
+    querySelector: () => null,
+    addEventListener() {},
+  };
+
+  vm.runInNewContext(script, {
+    window,
+    document,
+    location: {
+      href: `http://127.0.0.1:12345/extension-background.html?extension=${extensionId}`,
+      origin: 'http://127.0.0.1:12345',
+      pathname: '/extension-background.html',
+    },
+    URL,
+    console,
+    setTimeout,
+  });
+
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.ok(backgroundScript);
+  assert.ok(subscriptions.some(({ name }) => name === 'extension-runtime-connect'));
+  assert.ok(subscriptionResolvers.length > 0);
+  assert.equal(typeof window.__omniExtensionReceiveRuntimeMessage, 'function');
+  assert.equal(window.__omniExtensionPendingRuntimeMessages, undefined);
+
+  const receivedConnections = [];
+  const receivedMessages = [];
+  window.chrome.runtime.onConnect.addListener((port) => receivedConnections.push(port.name));
+  window.chrome.runtime.onMessage.addListener((message) => {
+    receivedMessages.push(message.payload.type);
+  });
+
+  subscriptions.find(({ name }) => name === 'extension-runtime-connect').listener({
+    payload: {
+      extensionId,
+      portId: 'proxy-port',
+      name: 'proxy',
+      sender: {},
+    },
+  });
+
+  assert.deepEqual(receivedConnections, []);
+  assert.deepEqual(receivedMessages, []);
+  backgroundScript.onload();
+  assert.ok(invocations.some(({ command }) =>
+    command === 'extension_runtime_background_ready'));
+  assert.deepEqual(receivedConnections, ['proxy']);
+  assert.deepEqual(receivedMessages, ['inject-backend-manager']);
+  window.__omniExtensionReceiveRuntimeMessage({
+    ...pendingMessage,
+    messageId: 'devtools-message-after-ready',
+  });
+  assert.deepEqual(receivedMessages, [
+    'inject-backend-manager',
+    'inject-backend-manager',
+  ]);
+  for (const resolve of subscriptionResolvers) resolve();
+  await new Promise((resolve) => setImmediate(resolve));
+});
 
 test('preserves the WebView2 chrome.webview IPC bridge when installing extension APIs', async () => {
   const runtimeTemplate = await readFile(
@@ -937,6 +1171,7 @@ test('starts MV3 module backgrounds with the scoped Chrome API surface', async (
     console,
   });
 
+  await new Promise((resolve) => setImmediate(resolve));
   assert.equal(loadedScripts.length, 1);
   assert.equal(loadedScripts[0].type, 'module');
   assert.equal(loadedScripts[0].src, 'http://127.0.0.1:12345/extensions/legacy/background.js');
@@ -1250,7 +1485,7 @@ test('loads a legacy MV3 worker, permissions, and multiple content scripts uncha
   }
 });
 
-test('loads React DevTools with its hook installed at document start', async () => {
+test('loads the unmodified React DevTools package manifest', async () => {
   const extensions = await getExtensionRuntime(
     process.cwd(),
     'http://127.0.0.1:12345',
@@ -1263,9 +1498,9 @@ test('loads React DevTools with its hook installed at document start', async () 
     serviceWorker: 'build/background.js',
     type: 'classic',
   });
-  assert.equal(reactDevtools.contentScripts.length, 2);
-  assert.equal(reactDevtools.contentScripts[1].runAt, 'document_start');
-  assert.match(reactDevtools.contentScripts[1].js[0], /__REACT_DEVTOOLS_GLOBAL_HOOK__/);
+  assert.equal(reactDevtools.contentScripts.length, 1);
+  assert.equal(reactDevtools.contentScripts[0].runAt, 'document_start');
+  assert.match(reactDevtools.contentScripts[0].js[0], /react-devtools-hook/);
   assert.match(reactDevtools.resourceBaseUrl, /^http:\/\/ext-[a-f0-9]{20}\.localhost:12345$/);
 });
 
@@ -1324,6 +1559,7 @@ test('starts the official React DevTools worker through the compatibility APIs',
     setTimeout,
   };
   vm.runInNewContext(runtimeScript, context);
+  await new Promise((resolve) => setImmediate(resolve));
   assert.equal(backgroundScripts.length, 1);
   backgroundScripts[0].onload();
   context.chrome = window.chrome;
@@ -1731,6 +1967,7 @@ test('serves DevTools extension resources from the extension origin root', async
   const extension = path.join(root, 'extensions', 'react-devtools');
   try {
     await mkdir(path.join(extension, 'build'), { recursive: true });
+    await writeFile(path.join(root, 'extension-background.html'), '<html>Extension background</html>');
     await writeFile(path.join(extension, 'manifest.json'), JSON.stringify({
       manifest_version: 3,
       name: 'React DevTools test',
@@ -1760,6 +1997,12 @@ test('serves DevTools extension resources from the extension origin root', async
       );
       assert.equal(devtoolsPageResponse.status, 200);
       assert.match(await devtoolsPageResponse.text(), /devtools-extension-bootstrap\.js/);
+
+      const backgroundPageResponse = await fetch(
+        `${extensionOrigin}/extension-background.html?extension=react-devtools`,
+      );
+      assert.equal(backgroundPageResponse.status, 200);
+      assert.match(await backgroundPageResponse.text(), /Extension background/);
 
       const panelHeaders = {
         Referer: `${extensionOrigin}/extensions/react-devtools/main.html`,

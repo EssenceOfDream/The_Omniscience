@@ -179,7 +179,8 @@ export default async function (distRoot) {
       }
     }
     const extensionRoot = devtoolsExtensionRoots.get(requestHost);
-    if (extensionRoot && !pathname.startsWith('/extensions/')
+    if (extensionRoot && pathname !== '/extension-background.html'
+      && !pathname.startsWith('/extensions/')
       && !pathname.startsWith('/componentextensions/')) {
       const extensionPath = path.posix.normalize(
         `${extensionRoot}/${pathname.replace(/^\/+/, '')}`,

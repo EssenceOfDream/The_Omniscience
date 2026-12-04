@@ -30,6 +30,12 @@ export default function patchChromeDevtoolsHost(hostStub) {
             console.error('[devtools extensions] API is not registered for', message.origin);
             return;
           }
+          const inspectedTabId = globalThis.__OMNI_DEVTOOLS_INSPECTED_TAB_ID__;
+          if (inspectedTabId !== null && inspectedTabId !== undefined
+              && typeof globalThis.DevToolsAPI?.setInspectedTabId === 'function') {
+            globalThis.DevToolsAPI.setInspectedTabId(String(inspectedTabId));
+            console.info('[devtools extensions] inspected tab id set before extension API delivery:', inspectedTabId);
+          }
           event.source.postMessage({
             type: '__omniscience_devtools_extension_api__',
             origin: message.origin,
@@ -43,7 +49,7 @@ export default function patchChromeDevtoolsHost(hostStub) {
     [
       /^( {2,4})setAddExtensionCallback\([^)]*\) \{[\s\S]*?^\1\}[ \t]*$/m,
       `    setAddExtensionCallback(callback) {
-        globalThis.__OMNI_DEVTOOLS_EXTENSION_BRIDGE_VERSION__ = 5;
+        globalThis.__OMNI_DEVTOOLS_EXTENSION_BRIDGE_VERSION__ = 7;
         const descriptors = globalThis.__OMNI_DEVTOOLS_EXTENSION_DESCRIPTORS__ || [];
         console.info('[devtools extensions] registering descriptors:', descriptors.length);
         for (const descriptor of descriptors) {

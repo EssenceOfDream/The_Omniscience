@@ -5,6 +5,8 @@ import process from 'node:process';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import patchChromeDevtoolsCsp from './patchChromeDevtoolsCsp.mjs';
+import patchChromeDevtoolsExtensionApi from './patchChromeDevtoolsExtensionApi.mjs';
+import patchChromeDevtoolsExtensionServer from './patchChromeDevtoolsExtensionServer.mjs';
 import patchChromeDevtoolsHost from './patchChromeDevtoolsHost.mjs';
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -101,12 +103,16 @@ const hostPaths = [
   path.join('core', 'host', 'InspectorFrontendHostStub.js'),
   path.join('core', 'host', 'host.js'),
 ];
+const extensionApiPath = path.join('models', 'extensions', 'ExtensionAPI.js');
+const extensionServerPath = path.join('panels', 'common', 'ExtensionServer.js');
 const sourceFiles = [
   'inspector.html',
   'devtools_app.html',
   ...layoutFiles,
   ...patchedFiles,
   ...hostPaths,
+  extensionApiPath,
+  extensionServerPath,
 ];
 const destinationsToRefresh = [];
 
@@ -123,20 +129,26 @@ for (const destination of destinations) {
         main,
         hostStub,
         hostBundle,
+        extensionApi,
+        extensionServer,
         devtoolsAppHtml,
       ] = await Promise.all([
         ...layoutFiles.map((relativePath) => readFile(path.join(destination, relativePath), 'utf8')),
         ...layoutFiles.map((relativePath) => readFile(path.join(generatedFrontend, relativePath), 'utf8')),
         ...patchedFiles.map((relativePath) => readFile(path.join(destination, relativePath), 'utf8')),
         ...hostPaths.map((relativePath) => readFile(path.join(destination, relativePath), 'utf8')),
+        readFile(path.join(destination, extensionApiPath), 'utf8'),
+        readFile(path.join(destination, extensionServerPath), 'utf8'),
         readFile(path.join(destination, 'devtools_app.html'), 'utf8'),
       ]);
       isCurrent = advancedApp === sourceAdvancedApp
         && emulation === sourceEmulation
         && mainImpl.includes('const canDock = false;')
         && main.includes('const canDock = false;')
-        && hostStub.includes('__OMNI_DEVTOOLS_EXTENSION_BRIDGE_VERSION__ = 5')
-        && hostBundle.includes('__OMNI_DEVTOOLS_EXTENSION_BRIDGE_VERSION__ = 5')
+        && hostStub.includes('__OMNI_DEVTOOLS_EXTENSION_BRIDGE_VERSION__ = 7')
+        && hostBundle.includes('__OMNI_DEVTOOLS_EXTENSION_BRIDGE_VERSION__ = 7')
+        && extensionApi.includes('globalThis.__OMNI_DEVTOOLS_INSPECTED_TAB_ID__')
+        && extensionServer.includes('window.__OMNI_DEVTOOLS_INSPECTED_TAB_ID__')
         && devtoolsAppHtml.includes("http://ipc.localhost devtools:");
       if (isCurrent) {
         for (const relativePath of sourceFiles) {
@@ -187,6 +199,17 @@ for (const destination of destinationsToRefresh) {
     const hostContents = await readFile(hostFile, 'utf8');
     await writeFile(hostFile, patchChromeDevtoolsHost(hostContents));
   }
+
+  const extensionApiFile = path.join(destination, extensionApiPath);
+  const extensionApi = await readFile(extensionApiFile, 'utf8');
+  await writeFile(extensionApiFile, patchChromeDevtoolsExtensionApi(extensionApi));
+
+  const extensionServerFile = path.join(destination, extensionServerPath);
+  const extensionServer = await readFile(extensionServerFile, 'utf8');
+  await writeFile(
+    extensionServerFile,
+    patchChromeDevtoolsExtensionServer(extensionServer),
+  );
 
   const devtoolsAppFile = path.join(destination, 'devtools_app.html');
   const devtoolsAppHtml = await readFile(devtoolsAppFile, 'utf8');

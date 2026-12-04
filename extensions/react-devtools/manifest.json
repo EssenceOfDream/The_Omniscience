@@ -62,15 +62,6 @@
         "build/prepareInjection.js"
       ],
       "run_at": "document_start"
-    },
-    {
-      "matches": [
-        "<all_urls>"
-      ],
-      "js": [
-        "build/installHook.js"
-      ],
-      "run_at": "document_start"
     }
   ]
 }

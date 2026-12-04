@@ -219,7 +219,32 @@ fn port_key(extension_id: &str, port_id: &str) -> String {
 }
 
 fn numeric_tab_id(label: &str) -> Option<u64> {
-    label.strip_prefix("program-")?.parse().ok()
+    let program_id = label.strip_prefix("program-")?;
+    program_id
+        .strip_prefix("devtools-")
+        .unwrap_or(program_id)
+        .parse()
+        .ok()
+}
+
+fn build_extension_scripting_scripts(
+    function_source: Option<String>,
+    args: Option<Vec<Value>>,
+    file_sources: Option<Vec<String>>,
+) -> Result<Vec<String>, String> {
+    match (function_source, file_sources) {
+        (Some(function_source), None) => {
+            let args = serde_json::to_string(&args.unwrap_or_default())
+                .map_err(|error| format!("Could not encode script arguments: {error}"))?;
+            Ok(vec![format!(
+                "window.__omni_extension_script_result__=(()=>{{const fn=({function_source});return fn(...{args});}})()"
+            )])
+        }
+        (None, Some(scripts)) if !scripts.is_empty() => Ok(scripts),
+        _ => Err(
+            "scripting.executeScript requires exactly one of func or non-empty files".to_string(),
+        ),
+    }
 }
 
 fn extension_page_matches(window: &WebviewWindow, runtime: &ExtensionRuntime, id: &str) -> bool {
@@ -268,21 +293,73 @@ pub(crate) async fn extension_runtime_send_message(
         return Err(format!("Extension {extension_id} is unavailable"));
     }
     let background = extension_background_window_label(&extension_id);
+    let is_backend_injection = message.get("source").and_then(Value::as_str)
+        == Some("devtools-page")
+        && message.pointer("/payload/type").and_then(Value::as_str)
+            == Some("inject-backend-manager");
+    if is_backend_injection {
+        eprintln!(
+            "[extensions] React DevTools backend injection message received: id={message_id}; routing to {background}"
+        );
+    }
+    let background_window = app
+        .get_webview_window(&background)
+        .ok_or_else(|| format!("Extension background window {background} is not available"))?;
+    if is_backend_injection {
+        eprintln!("[extensions] React DevTools background webview exists: {background}");
+    }
     let sender = json!({
         "tab": numeric_tab_id(window.label()).map(|id| json!({"id": id})),
     });
-    app.emit_to(
-        &background,
-        "extension-runtime-message",
-        json!({
-            "extensionId": extension_id,
-            "message": message,
-            "messageId": message_id,
-            "responseTo": window.label(),
-            "sender": sender,
-        }),
-    )
-    .map_err(|error| format!("Could not send message to extension background: {error}"))
+    let payload = json!({
+        "extensionId": extension_id,
+        "message": message,
+        "messageId": message_id,
+        "responseTo": window.label(),
+        "sender": sender,
+    });
+    let payload = serde_json::to_string(&payload)
+        .map_err(|error| format!("Could not encode extension message: {error}"))?;
+    background_window
+        .eval(&format!(
+            "(()=>{{const payload={payload};const receive=window.__omniExtensionReceiveRuntimeMessage;if(typeof receive==='function'){{receive(payload);return;}}const pending=window.__omniExtensionPendingRuntimeMessages||(window.__omniExtensionPendingRuntimeMessages=[]);pending.push(payload);}})()"
+        ))
+        .map_err(|error| format!("Could not send message to extension background: {error}"))?;
+    if is_backend_injection {
+        eprintln!(
+            "[extensions] React DevTools backend injection message handed to {background}"
+        );
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) async fn extension_runtime_background_ready(
+    window: WebviewWindow,
+    token: State<'_, ExtensionApiToken>,
+    runtime: State<'_, ExtensionRuntime>,
+    extension_id: String,
+    api_token: String,
+) -> Result<(), String> {
+    eprintln!(
+        "[extensions] Extension background script load signal received: {extension_id} from {}",
+        window.label()
+    );
+    validate_api_token(&api_token, &token)?;
+    if !extension_exists(&runtime, &extension_id) {
+        return Err(format!("Extension {extension_id} is unavailable"));
+    }
+    let expected_label = extension_background_window_label(&extension_id);
+    if window.label() != expected_label {
+        return Err(format!(
+            "Extension background readiness came from unexpected window {}",
+            window.label()
+        ));
+    }
+    eprintln!(
+        "[extensions] Extension background message receiver ready: {extension_id}"
+    );
+    Ok(())
 }
 
 #[tauri::command]
@@ -312,6 +389,11 @@ pub(crate) async fn extension_runtime_respond_message(
         .ok_or_else(|| "Extension message sender is no longer available".to_string())?;
     if !target.label().starts_with("program-") {
         return Err("Extension message responses can only target program windows".to_string());
+    }
+    if extension_id == "react-devtools" && response_to.starts_with("program-extension-") {
+        eprintln!(
+            "[extensions] React DevTools background responded to message id={message_id}"
+        );
     }
     emit_extension_webview_event(
         &target,
@@ -502,6 +584,16 @@ pub(crate) async fn extension_scripting_execute(
     args: Option<Vec<Value>>,
     api_token: String,
 ) -> Result<Value, String> {
+    let is_backend_manager = files.as_ref().is_some_and(|files| {
+        files
+            .iter()
+            .any(|file| file.trim_start_matches('/').ends_with("backendManager.js"))
+    });
+    if is_backend_manager {
+        eprintln!(
+            "[extensions] React DevTools backendManager execution requested: extension={extension_id}, tab={tab_id}"
+        );
+    }
     validate_api_token(&api_token, &token)?;
     require_extension_permission(&runtime, &extension_id, "scripting")?;
     let window = app
@@ -511,12 +603,8 @@ pub(crate) async fn extension_scripting_execute(
         .url()
         .map_err(|error| format!("Could not read extension tab URL: {error}"))?;
     require_host_permission(&runtime, &extension_id, &url)?;
-    let script = match (function_source, files) {
-        (Some(function_source), None) => {
-            let args = serde_json::to_string(&args.unwrap_or_default())
-                .map_err(|error| format!("Could not encode script arguments: {error}"))?;
-            format!("(()=>{{const fn=({function_source});return fn(...{args});}})()")
-        }
+    let file_sources = match (&function_source, &files) {
+        (Some(_), None) => None,
         (None, Some(files)) if !files.is_empty() => {
             let extension = runtime
                 .0
@@ -553,9 +641,7 @@ pub(crate) async fn extension_scripting_execute(
                 .to_string();
                 sources.push(source);
             }
-            let sources = serde_json::to_string(&sources)
-                .map_err(|error| format!("Could not encode extension script files: {error}"))?;
-            format!("(()=>{{for(const source of {sources}){{(0,eval)(source);}}}})()")
+            Some(sources)
         }
         _ => {
             return Err(
@@ -564,11 +650,22 @@ pub(crate) async fn extension_scripting_execute(
             );
         }
     };
-    window
-        .eval(&format!(
-            "window.__omni_extension_script_result__={script};"
-        ))
-        .map_err(|error| format!("Could not execute extension script: {error}"))?;
+    let scripts = build_extension_scripting_scripts(function_source, args, file_sources)?;
+    for script in scripts {
+        let script = if is_backend_manager {
+            format!(
+                "{script}\n;console.info('[extensions] React DevTools backendManager script executed on tab {tab_id}')"
+            )
+        } else {
+            script
+        };
+        window
+            .eval(&script)
+            .map_err(|error| format!("Could not execute extension script: {error}"))?;
+    }
+    if is_backend_manager {
+        eprintln!("[extensions] React DevTools backendManager eval queued for tab {tab_id}");
+    }
     Ok(json!([]))
 }
 
@@ -969,10 +1066,21 @@ pub(crate) fn new_extension_ports() -> ExtensionPorts {
 
 #[cfg(test)]
 mod tests {
-    use super::{extension_has_host_permission, glob_matches, matching_dynamic_scripts};
+    use super::{
+        build_extension_scripting_scripts, extension_has_host_permission, glob_matches,
+        matching_dynamic_scripts, numeric_tab_id,
+    };
     use crate::extensions::ExtensionRuntime;
     use serde_json::json;
     use tauri::Url;
+
+    #[test]
+    fn tab_ids_include_the_inspected_tab_for_devtools_windows() {
+        assert_eq!(numeric_tab_id("program-23"), Some(23));
+        assert_eq!(numeric_tab_id("program-devtools-23"), Some(23));
+        assert_eq!(numeric_tab_id("program-devtools-not-a-tab"), None);
+        assert_eq!(numeric_tab_id("program-extension-react-devtools"), None);
+    }
 
     #[test]
     fn host_permissions_match_scheme_subdomains_and_paths() {
@@ -1016,6 +1124,24 @@ mod tests {
             "/private/index.html",
             "/private/index.html/extra"
         ));
+    }
+
+    #[test]
+    fn scripting_file_sources_remain_separate_and_ordered() {
+        let scripts = build_extension_scripting_scripts(
+            None,
+            None,
+            Some(vec![
+                "window.firstScript = true;".to_string(),
+                "window.secondScript = true;".to_string(),
+            ]),
+        )
+        .unwrap();
+
+        assert_eq!(
+            scripts,
+            ["window.firstScript = true;", "window.secondScript = true;"]
+        );
     }
 
     #[test]

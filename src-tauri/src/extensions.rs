@@ -11,7 +11,7 @@ mod storage;
 pub(crate) use compatibility::{
     dispatch_context_menu_click, extension_context_menus_create, extension_context_menus_remove,
     extension_has_host_permission, extension_has_permission, extension_runtime_connect,
-    extension_runtime_disconnect, extension_runtime_port_message,
+    extension_runtime_background_ready, extension_runtime_disconnect, extension_runtime_port_message,
     extension_runtime_respond_message, extension_runtime_send_message, extension_scripting_execute,
     extension_scripting_insert_css, extension_scripting_register_content_scripts,
     extension_scripting_unregister_content_scripts, extension_tabs_create, extension_tabs_query,

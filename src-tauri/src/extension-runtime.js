@@ -3,14 +3,16 @@
   const executors = __OMNI_EXTENSION_EXECUTORS__;
   const apiToken = __OMNI_EXTENSION_API_TOKEN__;
   const target = __OMNI_TARGET__;
+  const apiInitialization = new WeakMap();
   if (document.__omniExtensionsInitialized) return;
   document.__omniExtensionsInitialized = true;
 
   let tauriBridgeReadyPromise;
-  const tauriBridgeIsReady = () => typeof window.__TAURI_INTERNALS__?.invoke === 'function'
+  const tauriBridgeIsReady = () => typeof window.__TAURI__?.core?.invoke === 'function'
+    && typeof window.__TAURI_INTERNALS__?.invoke === 'function'
     && typeof window.__TAURI_INTERNALS__?.transformCallback === 'function';
   function waitForTauriBridge() {
-    if (!window.__TAURI__?.core?.invoke || tauriBridgeIsReady()) {
+    if (tauriBridgeIsReady()) {
       return Promise.resolve();
     }
     if (!tauriBridgeReadyPromise) {
@@ -31,14 +33,12 @@
     return tauriBridgeReadyPromise;
   }
 
-  const invoke = window.__TAURI__?.core?.invoke
-    ? (...args) => {
-      if (tauriBridgeIsReady()) {
-        return window.__TAURI__.core.invoke(...args);
-      }
-      return waitForTauriBridge().then(() => window.__TAURI__.core.invoke(...args));
+  const invoke = (...args) => {
+    if (tauriBridgeIsReady()) {
+      return window.__TAURI__.core.invoke(...args);
     }
-    : null;
+    return waitForTauriBridge().then(() => window.__TAURI__.core.invoke(...args));
+  };
 
   function normalizeTabId(tabId) {
     const numericTabId = Number(tabId);
@@ -117,6 +117,9 @@
     const storageCache = { local: {}, sync: {} };
     const messageListeners = new Set();
     const pendingMessages = new Map();
+    const subscriptionReadiness = [];
+    const pendingBackgroundEvents = [];
+    let backgroundScriptReady = target !== 'background';
     const fallbackKey = `__omniscience_extension_storage__${id}`;
     const fallbackRead = (area = 'local') => {
       try {
@@ -433,7 +436,16 @@
             'scripting.executeScript requires target.tabId and exactly one of func or files',
           ));
         }
-        return invoke('extension_scripting_execute', {
+        const isBackendManager = hasFiles
+          && details.files.some((file) => /(?:^|\/)backendManager\.js$/.test(file));
+        if (isBackendManager) {
+          console.info('[extensions] React DevTools backendManager injection requested', {
+            extensionId: id,
+            tabId,
+            files: details.files,
+          });
+        }
+        const execution = invoke('extension_scripting_execute', {
           extensionId: id,
           tabId,
           functionSource: hasFunction ? details.func.toString() : null,
@@ -441,6 +453,19 @@
           args: details.args || [],
           apiToken,
         });
+        if (isBackendManager) {
+          void execution.then(
+            () => console.info(
+              '[extensions] React DevTools backendManager injection accepted by host',
+              { extensionId: id, tabId },
+            ),
+            (error) => console.error(
+              '[extensions] React DevTools backendManager injection rejected by host',
+              { extensionId: id, tabId, error },
+            ),
+          );
+        }
+        return execution;
       },
       registerContentScripts(scripts) {
         if (!Array.isArray(scripts)) {
@@ -525,30 +550,57 @@
       }
       : undefined;
 
+    function dispatchSubscribedEvent(listener, payload) {
+      if (target === 'background' && !backgroundScriptReady) {
+        pendingBackgroundEvents.push(() => listener(payload));
+        return;
+      }
+      listener(payload);
+    }
+
     function subscribe(name, listener) {
+      if (target === 'background' && name === 'extension-runtime-message') {
+        const receiveMessage = (payload) => {
+          if (payload?.extensionId === id) dispatchSubscribedEvent(listener, payload);
+        };
+        window.__omniExtensionReceiveRuntimeMessage = receiveMessage;
+        const pendingMessages = window.__omniExtensionPendingRuntimeMessages;
+        delete window.__omniExtensionPendingRuntimeMessages;
+        if (Array.isArray(pendingMessages)) {
+          for (const payload of pendingMessages) receiveMessage(payload);
+        }
+        return;
+      }
       if (target === 'webapps'
         || (target === 'background' && name === 'extension-context-menu-clicked')) {
         window.addEventListener('__omni_extension_event__', ({ detail }) => {
           if (detail?.name === name && detail.payload?.extensionId === id) {
-            listener(detail.payload);
+            dispatchSubscribedEvent(listener, detail.payload);
           }
         });
         return;
       }
-      if (!window.__TAURI__?.event?.listen) return;
       const listen = () => window.__TAURI__.event.listen(name, ({ payload }) => {
-        if (payload?.extensionId === id) listener(payload);
+        if (payload?.extensionId === id) dispatchSubscribedEvent(listener, payload);
       });
-      if (tauriBridgeIsReady()) {
-        void listen().catch((error) =>
-          console.error(`[extensions] ${name} subscription failed:`, error));
-      } else {
-        void waitForTauriBridge().then(listen).catch((error) =>
-          console.error(`[extensions] ${name} subscription failed:`, error));
-      }
+      const readiness = waitForTauriBridge().then(listen)
+        .catch((error) => {
+          console.error(`[extensions] ${name} subscription failed:`, error);
+          throw error;
+        });
+      subscriptionReadiness.push(readiness);
+      void readiness.catch(() => {});
     }
 
     function dispatchMessage(message, sender, messageId, responseTo) {
+      if (target === 'background'
+        && message?.source === 'devtools-page'
+        && message?.payload?.type === 'inject-backend-manager') {
+        console.info(
+          '[extensions] React DevTools backend injection message reached its background',
+          { extensionId: id, tabId: message.payload.tabId },
+        );
+      }
       let responded = false;
       let listenerReturnedTrue = false;
       const sendResponse = (response) => {
@@ -618,7 +670,7 @@
     subscribe('extension-runtime-port-disconnect', ({ portId }) => {
       disconnectPort(id, portId);
     });
-    return {
+    const api = {
       runtime,
       storage,
       tabs,
@@ -628,6 +680,16 @@
       ...(omniscience ? { omniscience } : {}),
       webview: window.chrome?.webview,
     };
+    const readiness = Promise.all(subscriptionReadiness);
+    void readiness.catch(() => {});
+    apiInitialization.set(api, {
+      readiness,
+      markBackgroundScriptReady() {
+        backgroundScriptReady = true;
+        for (const dispatch of pendingBackgroundEvents.splice(0)) dispatch();
+      },
+    });
+    return api;
   }
 
   const ports = new Map();
@@ -702,28 +764,46 @@
       const backgroundId = new URL(location.href).searchParams.get('extension');
       if (extension.id !== backgroundId || !extension.background) continue;
       const startBackground = () => {
-        const script = document.createElement('script');
-        script.type = extension.background.type === 'module' ? 'module' : 'text/javascript';
-        script.src = api.runtime.getURL(extension.background.serviceWorker);
-        script.onload = () => {
-          const versionKey = '__omniscience_installed_version';
-          api.storage.local.get(versionKey, (stored) => {
-            const previousVersion = stored[versionKey];
-            const reason = previousVersion == null ? 'install'
-              : previousVersion === extension.version ? null : 'update';
-            api.storage.local.set({ [versionKey]: extension.version }, () => {
-              if (reason) {
-                api.runtime.onInstalled.dispatch({ reason, previousVersion });
-              }
+        const loadBackground = () => {
+          const script = document.createElement('script');
+          script.type = extension.background.type === 'module' ? 'module' : 'text/javascript';
+          script.src = api.runtime.getURL(extension.background.serviceWorker);
+          script.onload = () => {
+            apiInitialization.get(api)?.markBackgroundScriptReady();
+            void invoke('extension_runtime_background_ready', {
+              extensionId: extension.id,
+              apiToken,
+            }).catch((error) => console.error(
+              '[extensions] background runtime readiness failed:',
+              extension.id,
+              error,
+            ));
+            const versionKey = '__omniscience_installed_version';
+            api.storage.local.get(versionKey, (stored) => {
+              const previousVersion = stored[versionKey];
+              const reason = previousVersion == null ? 'install'
+                : previousVersion === extension.version ? null : 'update';
+              api.storage.local.set({ [versionKey]: extension.version }, () => {
+                if (reason) {
+                  api.runtime.onInstalled.dispatch({ reason, previousVersion });
+                }
+              });
             });
-          });
+          };
+          script.onerror = () => console.error(
+            '[extensions] background script failed to load:',
+            extension.id,
+            extension.background.serviceWorker,
+          );
+          (document.head || document.documentElement).appendChild(script);
         };
-        script.onerror = () => console.error(
-          '[extensions] background script failed to load:',
+        const readiness = apiInitialization.get(api)?.readiness || Promise.resolve();
+        void readiness.catch((error) => console.error(
+          '[extensions] background runtime subscriptions failed:',
           extension.id,
-          extension.background.serviceWorker,
-        );
-        (document.head || document.documentElement).appendChild(script);
+          error,
+        ));
+        loadBackground();
       };
       const api = extensionPage?.id === extension.id ? window.chrome : makeApi(extension.id);
       Object.assign(window.chrome || (window.chrome = {}), api);
