@@ -55,7 +55,7 @@ export default function WindowSettings() {
           }).catch((reason) => setError(String(reason)))}>Перезагрузить</button>
           <button disabled={!settings} onClick={() => settings && void invoke('open_program_devtools', {
             label: settings.label,
-          }).catch((reason) => setError(String(reason)))}>Инструменты разработчика</button>
+          }).catch((reason) => setError(String(reason)))}>Omni DevTools</button>
         </div>
       </section>
     </main>

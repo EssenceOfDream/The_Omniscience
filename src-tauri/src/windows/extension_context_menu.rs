@@ -44,12 +44,26 @@ struct NativeMenuItem {
 }
 
 pub(crate) fn attach(app: &AppHandle, window: &WebviewWindow) -> Result<(), String> {
+    attach_with_extension_items(app, window, true)
+}
+
+pub(crate) fn attach_inspect_only(app: &AppHandle, window: &WebviewWindow) -> Result<(), String> {
+    attach_with_extension_items(app, window, false)
+}
+
+fn attach_with_extension_items(
+    app: &AppHandle,
+    window: &WebviewWindow,
+    include_extension_items: bool,
+) -> Result<(), String> {
     let app = app.clone();
     let window_label = window.label().to_string();
     let access_error_label = window_label.clone();
     window
         .with_webview(move |webview| {
-            if let Err(error) = install_native_handler(webview, app, window_label.clone()) {
+            if let Err(error) =
+                install_native_handler(webview, app, window_label.clone(), include_extension_items)
+            {
                 eprintln!(
                     "[extensions] could not attach native context menu handler to \
                      {window_label}: {error}"
@@ -63,6 +77,7 @@ fn install_native_handler(
     webview: tauri::webview::PlatformWebview,
     app: AppHandle,
     window_label: String,
+    include_extension_items: bool,
 ) -> Result<(), String> {
     let environment = webview
         .environment()
@@ -75,6 +90,7 @@ fn install_native_handler(
     let event_environment = environment.clone();
     let event_app = app;
     let event_window_label = window_label.clone();
+    let event_include_extension_items = include_extension_items;
     let handler = ContextMenuRequestedEventHandler::create(Box::new(move |_webview, args| {
         if let Some(args) = args {
             if let Err(error) = handle_context_menu_requested(
@@ -82,6 +98,7 @@ fn install_native_handler(
                 &event_window_label,
                 &event_environment,
                 &args,
+                event_include_extension_items,
             ) {
                 eprintln!(
                     "[extensions] could not add native context menu items for \
@@ -104,16 +121,18 @@ fn handle_context_menu_requested(
     window_label: &str,
     environment: &ICoreWebView2Environment9,
     args: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2ContextMenuRequestedEventArgs,
+    include_extension_items: bool,
 ) -> Result<(), String> {
     let target = unsafe {
         args.ContextMenuTarget()
             .map_err(|error| error.to_string())?
     };
     let details = read_context_menu_details(&target)?;
-    let items = get_visible_menu_items(app, &details)?;
-    if items.is_empty() {
-        return Ok(());
-    }
+    let items = if include_extension_items {
+        get_visible_menu_items(app, &details)?
+    } else {
+        Vec::new()
+    };
 
     let native_items = unsafe { args.MenuItems() }.map_err(|error| error.to_string())?;
     let mut index = 0;
@@ -136,6 +155,7 @@ fn handle_context_menu_requested(
         index += 1;
     }
 
+    let extension_items_start = index;
     append_native_items(
         app,
         window_label,
@@ -144,7 +164,58 @@ fn handle_context_menu_requested(
         &items,
         &details,
         &mut index,
-    )
+    )?;
+    if index > extension_items_start {
+        let separator = create_native_item(
+            environment,
+            "",
+            COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SEPARATOR,
+        )?;
+        unsafe {
+            native_items
+                .InsertValueAtIndex(index, &separator)
+                .map_err(|error| error.to_string())?;
+        }
+        index += 1;
+    }
+
+    append_inspect_item(app, window_label, environment, &native_items, &mut index)
+}
+
+fn append_inspect_item(
+    app: &AppHandle,
+    window_label: &str,
+    environment: &ICoreWebView2Environment9,
+    collection: &ICoreWebView2ContextMenuItemCollection,
+    index: &mut u32,
+) -> Result<(), String> {
+    let item = create_native_item(
+        environment,
+        "Проверить",
+        COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_COMMAND,
+    )?;
+    let app = app.clone();
+    let target_label = window_label.to_string();
+    let handler = CustomItemSelectedEventHandler::create(Box::new(move |_item, _args| {
+        let app = app.clone();
+        let target_label = target_label.clone();
+        tauri::async_runtime::spawn(async move {
+            if let Err(error) = super::open_program_devtools(app, target_label.clone()).await {
+                eprintln!("[devtools] could not open inspector for {target_label}: {error}");
+            }
+        });
+        Ok(())
+    }));
+    let mut token = 0;
+    unsafe {
+        item.add_CustomItemSelected(&handler, &mut token)
+            .map_err(|error| error.to_string())?;
+        collection
+            .InsertValueAtIndex(*index, &item)
+            .map_err(|error| error.to_string())?;
+    }
+    *index += 1;
+    Ok(())
 }
 
 fn read_context_menu_details(

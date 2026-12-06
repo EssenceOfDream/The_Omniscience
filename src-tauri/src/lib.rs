@@ -58,11 +58,11 @@ use crate::{
         close_overview, decoration_close, decoration_go_back, decoration_go_forward,
         decoration_minimize, decoration_navigate, decoration_ready, decoration_reload,
         decoration_start_move, decoration_start_resize, decoration_state,
-        decoration_toggle_maximize, get_program_window_settings, list_program_windows,
-        manage_program_window, open_overview, open_program, open_program_devtools,
-        open_window_settings, prepare_native_window_drag, prepare_program_window_drag,
-        reload_program_window, set_program_taskbar_icon, set_program_window_bounds,
-        set_program_window_layer, toggle_overview,
+        decoration_toggle_maximize, devtools_cdp_command, devtools_cdp_subscribe,
+        get_program_window_settings, list_program_windows, manage_program_window, open_overview,
+        open_program, open_program_devtools, open_window_settings, prepare_native_window_drag,
+        prepare_program_window_drag, reload_program_window, set_program_taskbar_icon,
+        set_program_window_bounds, set_program_window_layer, toggle_overview,
     },
     workspace::{
         configure_workspace_windows, set_controls_cross_mode, start_native_workspace_window_setup,
@@ -186,6 +186,19 @@ pub fn run() {
             app.manage(ControlsCrossMode(std::sync::Mutex::new(false)));
             let geometry = configure_workspace_windows(app).map_err(std::io::Error::other)?;
             app.manage(geometry);
+            #[cfg(target_os = "windows")]
+            if let Some(window) = app.get_webview_window("desktop") {
+                if let Err(error) =
+                    crate::windows::attach_devtools_shortcut(app.handle(), &window)
+                {
+                    eprintln!("[devtools] could not attach desktop Ctrl+Shift+I: {error}");
+                }
+                if let Err(error) =
+                    crate::windows::attach_devtools_context_menu(app.handle(), &window)
+                {
+                    eprintln!("[devtools] could not attach desktop Inspect menu: {error}");
+                }
+            }
             Ok(())
         })
         .on_page_load(|webview, payload| {
@@ -322,6 +335,8 @@ pub fn run() {
             set_program_window_layer,
             reload_program_window,
             open_program_devtools,
+            devtools_cdp_command,
+            devtools_cdp_subscribe,
             decoration_minimize,
             decoration_toggle_maximize,
             decoration_close,

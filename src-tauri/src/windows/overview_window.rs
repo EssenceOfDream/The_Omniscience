@@ -40,6 +40,15 @@ pub(super) fn build_overview_window(
     let overview = configure_overlay_builder(builder, bounds)
         .build()
         .map_err(|error| format!("Could not open the workspace overview: {error}"))?;
+    #[cfg(target_os = "windows")]
+    {
+        if let Err(error) = crate::windows::attach_devtools_shortcut(app, &overview) {
+            eprintln!("[devtools] could not attach overview Ctrl+Shift+I: {error}");
+        }
+        if let Err(error) = crate::windows::attach_devtools_context_menu(app, &overview) {
+            eprintln!("[devtools] could not attach overview Inspect menu: {error}");
+        }
+    }
 
     let app_handle = app.clone();
     overview.on_window_event(move |event| {

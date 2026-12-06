@@ -538,6 +538,15 @@ pub(crate) fn configure_workspace_windows(
             .effects(window_backdrop_effects())
             .build()
             .map_err(|error| format!("Could not create the workspace panel: {error}"))?;
+    #[cfg(target_os = "windows")]
+    {
+        if let Err(error) = crate::windows::attach_devtools_shortcut(app.handle(), &panel) {
+            eprintln!("[devtools] could not attach panel Ctrl+Shift+I: {error}");
+        }
+        if let Err(error) = crate::windows::attach_devtools_context_menu(app.handle(), &panel) {
+            eprintln!("[devtools] could not attach panel Inspect menu: {error}");
+        }
+    }
 
     let initial_controls_bounds = controls_bounds(geometry, false);
     let controls = WebviewWindowBuilder::new(
@@ -568,7 +577,15 @@ pub(crate) fn configure_workspace_windows(
     .map_err(|error| format!("Could not create the window controls: {error}"))?;
 
     #[cfg(target_os = "windows")]
-    crate::windows::set_window_no_activate(&controls, "window controls")?;
+    {
+        if let Err(error) = crate::windows::attach_devtools_shortcut(app.handle(), &controls) {
+            eprintln!("[devtools] could not attach controls Ctrl+Shift+I: {error}");
+        }
+        if let Err(error) = crate::windows::attach_devtools_context_menu(app.handle(), &controls) {
+            eprintln!("[devtools] could not attach controls Inspect menu: {error}");
+        }
+        crate::windows::set_window_no_activate(&controls, "window controls")?;
+    }
 
     let app_handle = app.handle().clone();
     let close_started = Arc::new(AtomicBool::new(false));

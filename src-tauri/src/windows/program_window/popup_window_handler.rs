@@ -131,6 +131,15 @@ pub(super) fn popup_window_handler(
         match builder.build() {
             Ok(window) => {
                 #[cfg(target_os = "windows")]
+                if let Err(error) =
+                    crate::windows::attach_devtools_shortcut(&app_handle, &window)
+                {
+                    eprintln!(
+                        "[devtools] could not attach popup Ctrl+Shift+I for {label}: {error}"
+                    );
+                }
+
+                #[cfg(target_os = "windows")]
                 if target == "webapps" {
                     if let Err(error) =
                         super::super::extension_context_menu::attach(&app_handle, &window)

@@ -25,5 +25,7 @@ commands.allow = [
   "get_program_window_settings",
   "set_program_window_layer",
   "reload_program_window",
-  "open_program_devtools"
+  "open_program_devtools",
+  "devtools_cdp_command",
+  "devtools_cdp_subscribe"
 ]

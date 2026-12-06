@@ -52,8 +52,8 @@ and the right column maximizes, minimizes, or closes it. It can also focus,
 minimize, maximize, or close native windows hidden from the taskbar; moving,
 resizing, and settings for native windows are not yet migrated. The
 window-settings panel can change the layer of Tauri app windows, reload them, and
-open their developer tools. The **Windows Settings** component app opens the
-same Control Panel categories as the Electron version. Opacity controls are not
+open Omni DevTools. The **Windows Settings** component app opens the same Control
+Panel categories as the Electron version. Opacity controls are not
 yet migrated. On Windows, **Hidden processes** lists native windows omitted from
 the taskbar and can focus or close them.
 The desktop window lists the user's Desktop directory and supports folder
@@ -82,6 +82,40 @@ them according to `run_at`. The app also supports its own top-level
 areas. Target defaults are `webapps: true`, `componentapps: true`,
 `extensions: false`, `shell: false`, and `devtools: false`. `omni-theme`
 enables all targets and uses `omniscience.preloads`.
+
+Omni DevTools is a separate, themed Tauri window backed by WebView2's DevTools
+Protocol. Press **Ctrl+Shift+I** or choose **Проверить** from a supported
+window's context menu to open it; the same shortcuts and menu item work inside
+Omni DevTools to inspect the DevTools window itself. On Windows, Console has
+JavaScript highlighting and autocomplete; Elements supports editing markup and
+computed CSS values (as inline overrides) and highlights selected nodes without
+changing the inspected DOM. Accessibility nodes with DOM mappings can be clicked
+to scroll to and highlight their elements. Other panels include Network, Sources
+with basic breakpoints and stepping, Web Storage, and performance metrics. This
+is an active implementation, not yet feature-equivalent to Chrome DevTools.
+
+Extensions can add a panel by enabling the `devtools` target and registering a
+mount function from a matching content script:
+
+```js
+window.omniDevTools?.registerPanel({
+  id: 'sample',
+  title: 'Sample',
+  mount(container, { call }) {
+    const button = document.createElement('button');
+    button.textContent = 'Get browser version';
+    button.onclick = async () => {
+      const result = await call('Browser.getVersion');
+      container.textContent = JSON.stringify(result, null, 2);
+    };
+    container.append(button);
+    return () => button.remove();
+  },
+});
+```
+
+The panel `id` must be unique and contain only letters, numbers, `_`, or `-`.
+The `call` function sends a DevTools Protocol method to the inspected WebView2.
 
 The app runs Manifest V3 background module scripts in a hidden, persistent
 WebView host. It provides the compatibility APIs used by the migrated

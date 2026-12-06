@@ -28,6 +28,8 @@ use crate::{
 };
 
 #[cfg(target_os = "windows")]
+mod devtools;
+#[cfg(target_os = "windows")]
 mod explorer_fullscreen;
 #[cfg(target_os = "windows")]
 mod extension_context_menu;
@@ -56,6 +58,38 @@ mod program_window_drag;
 mod shell_window_layer;
 mod underlay_bounds_monitor;
 
+#[cfg(not(target_os = "windows"))]
+mod devtools_fallback {
+    use serde_json::Value;
+    use tauri::{AppHandle, WebviewWindow};
+
+    #[tauri::command]
+    pub(crate) fn devtools_cdp_command(
+        _app: AppHandle,
+        _window: WebviewWindow,
+        _target_label: String,
+        _request_id: String,
+        _method: String,
+        _params: Value,
+    ) -> Result<(), String> {
+        Err("The Omni DevTools CDP bridge is currently supported on Windows only".to_string())
+    }
+
+    #[tauri::command]
+    pub(crate) fn devtools_cdp_subscribe(
+        _app: AppHandle,
+        _window: WebviewWindow,
+        _target_label: String,
+        _event_name: String,
+    ) -> Result<(), String> {
+        Err("The Omni DevTools CDP bridge is currently supported on Windows only".to_string())
+    }
+}
+
+#[cfg(target_os = "windows")]
+pub(crate) use devtools::{devtools_cdp_command, devtools_cdp_subscribe, open_program_devtools};
+#[cfg(not(target_os = "windows"))]
+pub(crate) use devtools_fallback::{devtools_cdp_command, devtools_cdp_subscribe};
 #[cfg(target_os = "windows")]
 pub(crate) use explorer_fullscreen::is_foreground_fullscreen_on_taskbar_monitor;
 pub(crate) use native_window_drag::prepare_native_window_drag;
@@ -71,6 +105,22 @@ pub(crate) use primary_taskbar_height::primary_taskbar_height;
 pub(crate) use program_window::{open_extension_tab_window, open_program};
 #[cfg(target_os = "windows")]
 pub(crate) use shell_window_layer::set_shell_window_layer;
+
+#[cfg(target_os = "windows")]
+pub(crate) fn attach_devtools_context_menu(
+    app: &AppHandle,
+    window: &WebviewWindow,
+) -> Result<(), String> {
+    extension_context_menu::attach_inspect_only(app, window)
+}
+
+#[cfg(target_os = "windows")]
+pub(crate) fn attach_devtools_shortcut(
+    app: &AppHandle,
+    window: &WebviewWindow,
+) -> Result<(), String> {
+    devtools::attach_shortcut(app, window)
+}
 
 /// Root contains the window surfaces and owns the Explorer taskbar entry.
 fn root_label(main_label: &str) -> String {
@@ -193,9 +243,18 @@ pub(crate) fn build_managed_program_window<'a>(
     };
 
     #[cfg(target_os = "windows")]
+    if let Err(error) = devtools::attach_shortcut(app, &window) {
+        eprintln!("[devtools] could not initialize Ctrl+Shift+I for {label}: {error}");
+    }
+
+    #[cfg(target_os = "windows")]
     if crate::extensions::webview_supports_extension_context_menus(&label) {
         if let Err(error) = extension_context_menu::attach(app, &window) {
             eprintln!("[extensions] could not initialize native context menu: {error}");
+        }
+    } else if label.starts_with("program-devtools-") {
+        if let Err(error) = extension_context_menu::attach_inspect_only(app, &window) {
+            eprintln!("[devtools] could not initialize Inspect context menu: {error}");
         }
     }
 
@@ -270,6 +329,12 @@ pub(crate) fn build_managed_program_window<'a>(
     let root_label_for_event = need_decoration.then(|| root_label(&label));
     window.on_window_event(move |event| match event {
         WindowEvent::Destroyed => {
+            #[cfg(target_os = "windows")]
+            if let Err(error) = devtools::clear_subscriptions(&app_handle, &window_label) {
+                eprintln!(
+                    "[devtools] could not clear CDP subscriptions for {window_label}: {error}"
+                );
+            }
             if let Some(icons) = app_handle.try_state::<ProgramWindowIcons>() {
                 if let Ok(mut icons) = icons.0.lock() {
                     icons.remove(&window_label);
@@ -983,6 +1048,15 @@ pub(crate) async fn open_window_settings(app: AppHandle, label: String) -> Resul
     ))
     .build()
     .map_err(|error| format!("Could not create window settings: {error}"))?;
+    #[cfg(target_os = "windows")]
+    {
+        if let Err(error) = attach_devtools_shortcut(&app, &settings) {
+            eprintln!("[devtools] could not attach window settings Ctrl+Shift+I: {error}");
+        }
+        if let Err(error) = attach_devtools_context_menu(&app, &settings) {
+            eprintln!("[devtools] could not attach window settings Inspect menu: {error}");
+        }
+    }
     set_windows_shell_layer(&app, &settings, "top")
 }
 
@@ -1198,12 +1272,6 @@ pub(crate) fn reload_program_window(app: AppHandle, label: String) -> Result<(),
 }
 
 #[tauri::command]
-pub(crate) fn open_program_devtools(app: AppHandle, label: String) -> Result<(), String> {
-    get_program_window(&app, &label)?.open_devtools();
-    Ok(())
-}
-
-#[tauri::command]
 pub(crate) fn manage_program_window(
     app: AppHandle,
     label: String,
@@ -1357,6 +1425,13 @@ pub(crate) fn manage_program_window(
 
     app.emit("managed-windows-changed", ())
         .map_err(|error| format!("Could not notify the workspace: {error}"))?;
+    Ok(())
+}
+
+#[cfg(not(target_os = "windows"))]
+#[tauri::command]
+pub(crate) fn open_program_devtools(app: AppHandle, label: String) -> Result<(), String> {
+    get_program_window(&app, &label)?.open_devtools();
     Ok(())
 }
 
